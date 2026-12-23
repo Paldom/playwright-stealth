@@ -1,8 +1,9 @@
 # CloakBrowser toolchain reference
 
-Facts verified 2026-08-25 against PyPI `cloakbrowser` 0.5.8, the installed wrapper
-source, and a live `python -m cloakbrowser info --json` run on macOS arm64. Anything
-version-specific rots — the setup script reads it live rather than trusting this file.
+Facts verified 2026-12-23 against the source, README and changelog of `cloakbrowser` 0.8.1
+from PyPI; the keyless `python -m cloakbrowser info --json` output was observed on macOS
+arm64 with 0.8.0 on 2026-12-08. Anything version-specific rots — the setup script reads it
+live rather than trusting this file.
 
 **Contents:** [What gets installed](#what-gets-installed) ·
 [The gate: cloakbrowser info](#the-gate-cloakbrowser-info) ·
@@ -17,9 +18,9 @@ version-specific rots — the setup script reads it live rather than trusting th
 
 | Piece | How | Notes |
 | --- | --- | --- |
-| `cloakbrowser` wrapper | `pip install -U 'cloakbrowser[geoip]'` | MIT. Pulls `playwright`, `httpx`, `cryptography`; `[geoip]` adds `geoip2` + `socksio`. |
+| `cloakbrowser` wrapper | `pip install -U 'cloakbrowser[geoip]'` | MIT. Pulls `playwright` (0.8.1 allows 1.53 to below 1.66, so do not upgrade Playwright on its own), `httpx`, `cryptography`; `[geoip]` adds `geoip2` + `socksio`. |
 | Patched Chromium binary | `python -m cloakbrowser install` (or the first launch) | ~200 MB, cached under `~/.cloakbrowser/`. Not on PyPI — downloaded from the vendor. |
-| Licence key (optional) | `python -m cloakbrowser login`, or `CLOAKBROWSER_LICENSE_KEY` | Unlocks a newer binary. Never write it into a file in the repo. |
+| Licence key (**required** since wrapper 0.7.0) | `python -m cloakbrowser login` in an interactive terminal, or `CLOAKBROWSER_LICENSE_KEY` | A free key takes one e-mail. Saved `0600` under `~/.cloakbrowser/`. Never write it into a file in the repo. |
 
 You do **not** need `playwright install chromium` — CloakBrowser ships its own binary.
 On Linux you may still need Playwright's system libraries: `playwright install-deps chromium`.
@@ -36,59 +37,75 @@ newest one that exists.
 
 ```
 environment { wrapper, python, os, arch, platform_tag }
-binary      { version, tier, path, installed, cache_dir, bundled_version, pinned, ... }
+binary      { version, tier, path, installed, cache_dir, pinned, ... }   # null/false until a build is cached
 launch      { tested, ok, version, error | reason }
-license     { tier }
+license     { tier, valid?, expires?, sessions?, error? }                # tier: your plan, or none | invalid | unknown
 geoip       { db_present, path, resolved? }
 modules     { playwright, geoip2, aiohttp, websockets }
 ```
 
-Three things to know before you build anything on it:
+What to know before you build anything on it:
 
 - **It exits 0 even when nothing is installed.** `binary.installed` can be `false` and
   the process still returns 0. Read the JSON, never the exit code.
-- **`--quick` skips the launch test** and keeps the command fully network-free. Useful
-  for a fast probe; it is not evidence that the binary works.
-- **`--proxy <url>` resolves the exit IP, timezone and locale a launch would apply**
-  through that proxy. This is the correct proxy preflight — run it before binding a
-  proxy to an identity.
+- **`--quick` skips the launch test** but still validates the licence. Useful for a
+  fast probe; it is not evidence that the binary works.
+- **The launch test only asks the binary for its version.** It does not contact the licence
+  server, so an expired key passes it. `setup_check.py` fails on tier `invalid` or
+  `unknown` for that reason.
+- **On Windows the launch test is not run** (it would take a licence seat), so
+  `setup_check.py` cannot reach `RESULT: ok` there.
+- **`--proxy <url>` resolves the exit IP, timezone and locale a launch would apply**, but
+  the login has to be inside the URL, on the command line; there is no variable or prompt
+  for it (0.8.1). Use the identity skill's `identity.py --preflight`, which reads
+  `STEALTH_PROXY_PASSWORD`.
 - **There is no patch count in the output.** Report the Chromium version and licence
   tier; the per-tier patch count only exists in the vendor's README table and drifts.
 
 ## Licence tiers and what actually launches
 
-The wrapper is MIT. **The binary is not** — it is separately licensed and gated.
+The wrapper is MIT. **The binary is not** — it is separately licensed and gated, and
+since wrapper 0.7.0 (2026-11-01) **every launch needs a key**. The 0.6 wrapper still
+downloads the old keyless build (Chromium 145 on macOS, 146 elsewhere), but nobody updates
+it any more. With the sandbox off, do not use it for a profile that holds logins.
 
-- **No key** → the pinned public build for your platform. On macOS arm64 that resolved
-  to Chromium `145.0.7632.109.2` on 2026-08-25, while the wrapper's bundled reference
-  version was `146.0.7680.177.5`.
-- **Free key** (GitHub sign-in via `cloakbrowser login`) → the latest Stable build, one
-  concurrent session.
-- **Pro key** → the latest build plus more concurrent sessions.
+- **No key** → nothing. `license.tier` reads `none`, `binary.version` is null, `install`
+  and `update` refuse, and a launch raises `CloakBrowserLicenseError` with a signup link
+  (in an interactive terminal it shows a menu instead). Observed live on 2026-12-08.
+- **Free key** (one e-mail via `cloakbrowser login`, or the signup link a refused launch
+  prints) → the latest Stable build, **one concurrent session**. The confirmation link
+  is e-mailed; a process still running picks the key up within ten minutes, and the next
+  run on the same machine finds it on its own.
+- **Paid key** → the same build plus more concurrent sessions.
 
-The vendor's own README contradicts itself about which build the free tier gets, which
-is exactly why the setup gate prints `binary.version` and `license.tier` from the live
-diagnostic instead of quoting a table. **On the free tier the macOS build trails current
-Chrome by several major versions** — that is a security fact as well as a stealth one
-(see below), and it is worth saying to the user rather than burying.
+A session that crashed or was killed gives its seat back by itself: within 4 minutes on a
+free key, 15 to 30 on the larger plans. Until then the next launch is refused with "session
+limit reached" (exit 76). Two identities open at once are two sessions, so they need a paid
+key.
+
+`cloakbrowser login` requires both stdin and stderr to be a terminal; from an agent's
+non-interactive shell it prints the usage and exits 2. That is why the setup skill hands
+the command to the user. `logout` removes the saved key and drops a pending signup.
+Only `cb_…` keys are accepted.
 
 ## macOS specifics
 
-- **Gatekeeper.** The downloaded binary is ad-hoc signed, so macOS quarantines it and
-  the first launch fails with "app is damaged" or a Gatekeeper prompt. Clear it with
-  `xattr -cr ~/.cloakbrowser/chromium-*/Chromium.app` — `setup_check.py --fix-quarantine`
-  does exactly that, scoped to your own cache directory and nothing else.
+- **Gatekeeper.** The binary is ad-hoc signed. The wrapper clears the quarantine flag when
+  it installs; if a launch still fails with "app is damaged" or a Gatekeeper prompt, clear
+  it with `xattr -cr ~/.cloakbrowser/chromium-*/Chromium.app` —
+  `setup_check.py --fix-quarantine` does exactly that, scoped to the wrapper's cache
+  directory (`CLOAKBROWSER_CACHE_DIR` if you set it) and nothing else.
 - **Native platform.** On macOS the wrapper passes `--fingerprint-platform=macos` and
-  runs as a native Mac browser. It only spoofs Windows on Linux. Leave this alone:
+  runs as a native Mac browser. It claims Windows on Linux and Windows. Leave this alone:
   a Windows claim over Mac font metrics is a seam, not a disguise.
-- **Widevine / DRM does not work here.** The CDM seeding path is Linux-only. Do not
-  build a check around DRM playback on macOS.
+- **Widevine / DRM.** Historically Linux-only; the 156 release notes mention protected
+  video on the Windows persona. Do not build a check around DRM playback.
 
 ## Trust boundary — say this out loud
 
 This is a third party's closed-source Chromium binary, and the profile it drives will
-hold real logins. State all four of these to the user; none of them is a reason not to
-proceed, and all of them are things they should know.
+hold real logins. State all of these to the user; none of them is a reason not to proceed,
+and all of them are things they should know.
 
 1. **The binary is unaudited.** Downloads are verified against a pinned Ed25519
    signature on the published checksums before extraction, and releases carry GPG tags
@@ -98,16 +115,17 @@ proceed, and all of them are things they should know.
    stealth args and cannot be removed without `stealth_args=False`, which would disable
    every fingerprint flag and defeat the point. A renderer exploit therefore lands
    directly on the host.
-3. **The free build is old.** An outdated Chromium carries known unpatched
-   vulnerabilities. Combined with (2), browsing hostile pages on the free tier is a real
-   risk, not a theoretical one.
-4. **Blast radius.** `user-data/` holds decryptable session cookies and saved
+3. **Blast radius.** `user-data/` holds decryptable session cookies and saved
    passwords. Treat the whole identity directory as credential material.
+4. **The vendor holds the keys.** Every launch validates a licence against the vendor's
+   servers (with retries over several routes); a revoked key or an outage stops your
+   browsing, and the vendor sees that you launched.
 
 Practical mitigations, in order of value: use a dedicated identity per account and never
-the everyday browser profile; keep a licence key current so the binary is not years old;
-prefer a separate OS user or machine for high-value accounts; never point this at a
-profile holding accounts you cannot afford to lose.
+the everyday browser profile; keep the wrapper and binary current (an outdated Chromium
+carries known unpatched vulnerabilities, and the sandbox is off); prefer a separate OS
+user or machine for high-value accounts; never point this at a profile holding accounts
+you cannot afford to lose.
 
 Every vendor pass-rate claim ("passes every bot detection test", "0.9 reCAPTCHA v3") is
 unreproduced marketing. Do not repeat it as fact.
@@ -116,28 +134,40 @@ unreproduced marketing. Do not repeat it as fact.
 
 | Goal | How |
 | --- | --- |
-| Reproducible binary | `CLOAKBROWSER_VERSION=146.0.7680.177.5` (env), or `browser_version=` per launch |
+| Pin a build | `CLOAKBROWSER_VERSION=<build>` (env), or `browser_version=` per launch. **Paid key only**: a free key ignores the pin and gets the latest build |
+| Stop automatic updates | `CLOAKBROWSER_AUTO_UPDATE=false` keeps the build you have. It also keeps its known vulnerabilities, with the sandbox off, so not for long |
 | Opt into Preview builds | `CLOAKBROWSER_RELEASE_CHANNEL=preview` (macOS falls back to Stable) |
 | Skip download, use a local build | `CLOAKBROWSER_BINARY_PATH=/path/to/chrome` |
-| Cap GeoIP resolution time | `CLOAKBROWSER_GEOIP_TIMEOUT_SECONDS` (default 5) |
-| Roll back the wrapper | `pip install cloakbrowser==<older>` — each wrapper release hardcodes a binary version |
+| Cap GeoIP resolution time | `CLOAKBROWSER_GEOIP_TIMEOUT_SECONDS` (default 20; a failed lookup aborts the launch rather than falling back to the host clock) |
+| Roll back the wrapper | `pip install cloakbrowser==<older>` — the binary is chosen by your key, not by the wrapper version (from 0.7 on) |
 
 A version pin overrides the release channel. Pins are never sticky: an unpinned launch
-goes back to the latest available build. A browser upgrade legitimately changes the
-fingerprint — expect the identity canary to demand a reviewed re-baseline afterwards.
+goes back to the latest available build, downloading it when the server has a newer one:
+between 2026-11-03 and 2026-12-15 Stable moved three times on macOS and four times on
+Linux. A browser upgrade legitimately changes the fingerprint — expect the identity canary
+to demand a reviewed re-baseline afterwards.
+Since 0.6.0 the wrapper also pins one seed per persistent profile in
+`user-data/.cloakbrowser-seed` when no `--fingerprint` is passed; the identity skill
+passes its own seed, which the wrapper honours and leaves that file untouched.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `STATUS cloakbrowser_pkg: MISSING` | package absent | `setup_check.py --install` |
-| `STATUS binary: MISSING` while `info` exits 0 | binary never downloaded | `setup_check.py --install` (≈200 MB) |
+| `STATUS cloakbrowser_pkg: FAIL`, "belongs to Homebrew or the operating system" | the interpreter is externally managed (PEP 668) | `python3 -m venv .venv`, then run every script of these skills with `.venv/bin/python` |
+| `No module named 'playwright._impl…'` when importing `cloakbrowser` | Playwright is newer than this wrapper supports | `pip install -U 'cloakbrowser[geoip]'`, which brings a matching Playwright |
+| `STATUS license: FAIL` | the key expired or was revoked (`invalid`), or the licence server could not be reached (`unknown`) | a new key through `python3 -m cloakbrowser login` in the user's terminal, or fix the connection and re-run |
+| `STATUS license: MISSING` | no key saved and none in the environment | the user runs `python3 -m cloakbrowser login` in their terminal, or exports `CLOAKBROWSER_LICENSE_KEY` |
+| `STATUS binary: MISSING` while `info` exits 0 | binary never downloaded | `setup_check.py --install` (≈200 MB), once the licence is `OK` |
 | `STATUS launch: FAIL` on macOS, "app is damaged" | Gatekeeper quarantine | `setup_check.py --fix-quarantine` |
 | `STATUS launch: FAIL` on Linux, missing libs | Playwright system deps absent | `playwright install-deps chromium` |
 | `STATUS geoip_extra: WARN` | installed without the extra | `pip install -U 'cloakbrowser[geoip]'` |
 | `STATUS python: FAIL` | interpreter older than 3.11 | run under a 3.11+ interpreter; no TOML backport |
-| Download stalls or 403s | network, proxy, or a stale mirror | retry; check `CLOAKBROWSER_DOWNLOAD_URL` is unset |
-| `license.tier` still `free` after adding a key | key not visible to this process | `cloakbrowser login`, or export `CLOAKBROWSER_LICENSE_KEY` in the same shell |
+| Download stalls or 403s | network or proxy | retry |
+| Launch refused, exit 76, "session limit reached" | another session is open, or one crashed minutes ago | close the other browser, or wait 4 minutes (free key) |
+| Launch refused, exit 78, "couldn't verify your license" | the browser itself could not reach the licence server; it ignores `HTTP_PROXY` and `HTTPS_PROXY` | on a network that needs a proxy, bind it to the identity, because only the launcher's own proxy is used |
+| `license.tier` still `none` after adding a key | key not visible to this process | `cloakbrowser login`, or export `CLOAKBROWSER_LICENSE_KEY` in the same shell |
 
 Never edit the skill's scripts to get past the gate, and never report success from a
 `RESULT: fail`. Fix the root cause.
@@ -145,8 +175,8 @@ Never edit the skill's scripts to get past the gate, and never report success fr
 ## Cleanup
 
 ```bash
-python -m cloakbrowser clear-cache   # remove cached binaries (frees ~200 MB per version)
-python -m cloakbrowser logout        # remove the saved licence key
+python -m cloakbrowser clear-cache   # remove cached binaries only (frees ~200 MB per version)
+python -m cloakbrowser logout        # remove the saved licence key and any pending signup
 pip uninstall cloakbrowser
 ```
 

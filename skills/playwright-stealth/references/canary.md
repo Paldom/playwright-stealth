@@ -44,7 +44,7 @@ A failure here exits 1. Each one is a real, checkable tell rather than a heurist
 | its getter still reads `[native code]` | A JS-patched getter is a *stronger* tell than the original value — `Function.prototype.toString` gives it away. If this fails, something is injecting JS stealth on top; remove it. |
 | no `cdc_` / `__playwright` / `__pwInitScripts` / `_selenium` globals | Read with `Object.getOwnPropertyNames(window)`, not `Object.keys` — automation frameworks inject non-enumerable properties that `Object.keys` misses. |
 | canvas hash identical across two draws | A real browser drawing the same scene twice returns an identical hash. A *jittering* hash means a per-call noise injector, which is itself abnormal for Chromium. |
-| canvas hash identical to `baseline.json` | The live proof that `--fingerprint=<seed>` is holding. If this moves with no version change, the seed is not reaching the binary and every launch is a new device. |
+| canvas hash identical to `baseline.json` | The live proof that `--fingerprint=<seed>` is holding. If this moves with no version change, the seed is not reaching the binary. |
 | WebGL renderer is not SwiftShader/llvmpipe | A software rasterizer means no GPU-backed rendering, which on a headful Mac means something is badly wrong. |
 | wheel input is `isTrusted` | Real driver input is trusted. JS `scrollTo`/`scrollBy` produces an untrusted `scroll` event with no `wheel` at all. |
 
@@ -86,6 +86,7 @@ update, a new monitor, a display-scale change), so they inform rather than gate.
   read that way: the marker carries an explicit one-year expiry, so it passes by
   construction. An earlier version of this check was labelled "marker cookie survived" and
   was taken as a durable-login signal, which it never was.
+
 The canary deliberately does **not** check whether you are still logged in. It launches its
 own browser, so session cookies from the previous run are already deleted before it can
 look, and it never visits a target site. A row here would pass every time and read as "your
@@ -131,14 +132,15 @@ Three things follow, in order of value:
 | `wheel input is trusted` | scrolling via JS | use `page.mouse.wheel(...)` |
 | `persistent-cookie storage works` (advisory) | profile not persisting at all | confirm `user-data/` is writable and the session closed cleanly rather than being killed |
 | `NOTE: … only session-scoped cookies` from `launch.py` | the site issued a session-only auth cookie | log in again and tick "remember me" / "keep me signed in"; if the site offers no such option, its login cannot outlive the browser and the flow must run inside one live session |
-| `timezone matches egress` (advisory) | `profile.toml` disagrees with the proxy | re-run `python3 -m cloakbrowser info --proxy <url>` and set `timezone`/`locale` to what it reports |
+| `timezone matches egress` (advisory) | `profile.toml` disagrees with the proxy | run the identity skill's `identity.py --preflight` for that proxy and set `timezone`/`locale` to what it reports |
 
 Never disable, weaken, or edit the canary to make it pass, and never report a session as
 verified from a `RESULT: fail`.
 
 ## Re-baselining
 
-A browser or wrapper upgrade legitimately changes the fingerprint. When the canvas hash
+A browser or wrapper upgrade legitimately changes the fingerprint. You may not have done it
+yourself: an unpinned launch downloads the newest build when there is one. When the canvas hash
 moves *and* the recorded `wrapper`/`binary` version differs, the failure message says so
 and names `--rebaseline`. That is a **reviewed** action: it means "I know why the device
 changed and I accept it". A re-baseline never happens silently, and it never happens
@@ -178,7 +180,7 @@ with each other. Only visit them where you are authorized to.
 | --- | --- | --- |
 | Sannysoft | `https://bot.sannysoft.com` | visual green/red table |
 | BrowserScan | `https://www.browserscan.net/bot-detection` | visual verdict, includes the incognito/quota check |
-| Brotector | `https://kaliiiiiiiiii.github.io/brotector/` | machine-readable JSON of detections |
+| Brotector | `https://ttlns.github.io/brotector/` | machine-readable JSON of detections; the project was archived in 2024 |
 | rebrowser bot-detector | `https://bot-detector.rebrowser.net/` | machine-readable `#detections-json`; covers `runtimeEnableLeak`, `sourceUrlLeak`, `mainWorldExecution` |
 | bot.incolumitas | `https://bot.incolumitas.com/` | machine-readable behavioural score, needs interaction and time |
 | deviceandbrowserinfo | `https://deviceandbrowserinfo.com/are_you_a_bot` | bot verdict plus an API |

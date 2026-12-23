@@ -5,7 +5,7 @@ cookies, no tokens, no extracted data. Secrets come from `h.secret("NAME")`, whi
 STEALTH_SECRET_NAME from the environment at run time.
 
 Replay it with:
-    python3 "${CLAUDE_SKILL_DIR}/scripts/job.py" --identity {{IDENTITY}} --job {{JOB}} --run
+    python3 <playwright-stealth-job skill>/scripts/job.py --identity {{IDENTITY}} --job {{JOB}} --run
 
 Author it by driving the identity once and writing down what you actually saw. Do not
 invent selectors — a job built from guesses fails on the first real run.
@@ -40,7 +40,7 @@ def run(page, ctx, h):
     ctx   — the BrowserContext, for cookies or a second page.
     h     — h.pause() jittered wait, h.secret("NAME"), h.expect(cond, "why").
 
-    Never: page.query_selector (ElementHandle bypasses humanize), page.wait_for_timeout
+    Never: page.query_selector (the handle goes stale on re-render), page.wait_for_timeout
     (emits CDP traffic), JS scrollTo/scrollBy (untrusted scroll is a binary bot tell).
     Scroll with page.mouse.wheel(0, 600). The linter rejects all of these.
 

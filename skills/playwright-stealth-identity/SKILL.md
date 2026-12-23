@@ -66,15 +66,24 @@ skill — run that first, then come back.
 3. **Preflight a proxy before binding it.** Never write an unverified proxy into a
    profile:
    ```bash
-   python3 -m cloakbrowser info --proxy "http://user:pass@host:port"
+   python3 "${CLAUDE_SKILL_DIR}/scripts/identity.py" --preflight \
+       --proxy "http://host:port" --proxy-user bob
    ```
-   That prints the exit IP, timezone and locale a launch would actually apply. Check the
-   geography is what the user asked for. If the timezone it reports is wrong, set
-   `--timezone`/`--locale` explicitly in step 4 — they override geoip.
+   That prints the exit IP, timezone and locale a launch would actually apply, and fails if
+   nothing comes back through the proxy. Check the geography is what the user asked for. If
+   the timezone it reports is wrong, set `--timezone`/`--locale` explicitly in step 4 —
+   they override geoip.
+
+   The **password** comes from `STEALTH_PROXY_PASSWORD` in the environment. Never ask for it
+   in the chat: the user sets it in their own terminal, before starting you, with
+   `read -rs STEALTH_PROXY_PASSWORD && export STEALTH_PROXY_PASSWORD`. Do not use
+   `cloakbrowser info --proxy` for a proxy with a login: it takes the password only inside
+   the URL, on the command line, where `ps` and the shell history keep it.
 
    Static ISP or static residential only. **Rotating pools break a logged-in session** and
-   datacentre IPs are blocked on ASN reputation alone. Tiers and provider due diligence
-   are in [references/identity.md](references/identity.md).
+   datacentre IPs are blocked on ASN reputation alone. Before recommending or judging a
+   proxy or provider, read [references/proxies.md](references/proxies.md): the tiers, the
+   hard rules and the provider due diligence.
 
 4. **Create it — one command, settings as flags.** Never hand-edit `profile.toml`; the
    flags substitute values into the commented template atomically:
@@ -87,18 +96,17 @@ skill — run that first, then come back.
        --proxy "socks5://gate.example:1080" --proxy-user bob \
        --timezone Europe/London --locale en-GB
    ```
-   The proxy **password** comes from `STEALTH_PROXY_PASSWORD` in the environment — never
-   the file, never a command line where `ps` can read it. The same command **retunes** an
-   existing identity: it applies the flags in place and keeps the seed, the comments, and
-   every key you did not name.
+   `--proxy` takes no login and refuses a URL that contains one. The same command
+   **retunes** an existing identity: it applies the flags in place and keeps the seed, the
+   comments, and every key you did not name.
 
 5. **Show what it resolves to, then hand off.**
    ```bash
    python3 "${CLAUDE_SKILL_DIR}/scripts/identity.py" --identity acme-portal --print-args
    ```
-   Confirm `--fingerprint=<seed>` is present. Then tell the user the next step is the
-   **playwright-stealth** skill for the hand-login and any driving — this skill does not
-   open browsers.
+   Confirm `--fingerprint=<seed>` is present (a proxy password shows as `***`). Then tell
+   the user the next step is the **playwright-stealth** skill for the hand-login and any
+   driving — this skill does not open browsers.
 
 ## Output spec (what "done" looks like)
 
@@ -130,5 +138,8 @@ skill — run that first, then come back.
 ## References
 
 - [references/identity.md](references/identity.md) — the storage layout, every
-  `profile.toml` key and its derivation rule, the proxy ladder and provider due diligence,
-  identity hygiene, and the authorized-use policy in full.
+  `profile.toml` key and its derivation rule, identity hygiene, and the authorized-use
+  policy in full.
+- [references/proxies.md](references/proxies.md) — read it when a proxy is in play: whether
+  one is needed at all, what it has to be, what the password is exposed to, and provider
+  due diligence.

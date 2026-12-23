@@ -44,10 +44,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -711,6 +713,37 @@ def self_test() -> int:
         assert key in clean, f"self-test sample is missing {key}"
     assert "__stealthWheel" not in PROBE_JS, "wheel measurement belongs to measure_wheel()"
 
+    # An unpinned launch can download a newer browser. The report must blame the upgrade, not
+    # the seed, so the version is read after the launch. And --json leaves only JSON on stdout.
+    installed = ["150.0.0.1"]
+
+    @contextlib.contextmanager
+    def upgrading_launch(identity, root):
+        installed[0] = "151.0.0.1"
+        yield None
+
+    saved = {k: globals()[k] for k in ("open_identity", "probe", "versions_now")}
+    argv, out = sys.argv, io.StringIO()
+    with tempfile.TemporaryDirectory() as root:
+        idir = identity_dir("acme", root)
+        os.makedirs(idir)
+        with open(os.path.join(idir, "profile.toml"), "w", encoding="utf-8") as fh:
+            fh.write("[identity]\nseed = 123\n")
+        write_baseline(os.path.join(idir, BASELINE_NAME), fp, versions)
+        globals().update(
+            open_identity=upgrading_launch,
+            probe=lambda ctx, check_egress: drifted,
+            versions_now=lambda cfg: dict(versions, binary=installed[0]),
+        )
+        sys.argv = ["canary.py", "--identity", "acme", "--root", root, "--json"]
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                assert main() == 1
+        finally:
+            sys.argv = argv
+            globals().update(saved)
+    assert "150.0.0.1 -> 151.0.0.1" in json.dumps(json.loads(out.getvalue())["results"])
+
     print("self-test: ok")
     return 0
 
@@ -745,7 +778,6 @@ def main() -> int:
     try:
         idir = identity_dir(args.identity, args.root)
         cfg = read_profile(os.path.join(idir, "profile.toml"))
-        versions = versions_now(cfg)
         baseline_path = os.path.join(idir, BASELINE_NAME)
         baseline = None
         if os.path.isfile(baseline_path) and not args.rebaseline:
@@ -753,6 +785,9 @@ def main() -> int:
                 baseline = json.load(fh)
         with open_identity(args.identity, args.root) as ctx:
             raw = probe(ctx, check_egress=args.check_egress)
+        # After the launch: an unpinned launch may just have downloaded a newer browser, and
+        # the version read before it would blame the seed for that upgrade.
+        versions = versions_now(cfg)
     except PreflightError as exc:
         print(f"PREFLIGHT: {exc}", file=sys.stderr)
         print("RESULT: fail")
@@ -765,7 +800,10 @@ def main() -> int:
     results, fp, ok = score(raw, baseline, versions, strict=args.strict)
     if baseline is None and ok:
         write_baseline(baseline_path, fp, versions)
-        print(f"STATUS baseline: {'rewritten' if args.rebaseline else 'written'} {baseline_path}")
+        print(
+            f"STATUS baseline: {'rewritten' if args.rebaseline else 'written'} {baseline_path}",
+            file=sys.stderr if args.json else sys.stdout,
+        )
 
     if args.json:
         print(
@@ -778,7 +816,8 @@ def main() -> int:
     else:
         for r in results:
             print(f"[{r['status']:4}] {r['level']:8} {r['check']} — {r['detail']}")
-    print(f"RESULT: {'ok' if ok else 'fail'}")
+    # Under --json stdout is the document and nothing else; `ok` is in it.
+    print(f"RESULT: {'ok' if ok else 'fail'}", file=sys.stderr if args.json else sys.stdout)
     return 0 if ok else 1
 
 

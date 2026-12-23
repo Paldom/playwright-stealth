@@ -2,137 +2,94 @@
   <img src="assets/icon.svg" alt="playwright-stealth icon" width="128"/>
 </p>
 
-# Playwright Stealth
+# Playwright Stealth Skills
+
+**Log in by hand once, then let your coding agent work in that same browser session, today and in later runs.**
+
+[Quick start](#quick-start) · [Skills](#skills) · [How it works](#how-it-works) · [Choosing a proxy](#choosing-a-proxy) · [Limits](#limits) · [Setup prompt](docs/setup-prompt.md)
 
 [![CI](https://github.com/Paldom/playwright-stealth/actions/workflows/ci.yml/badge.svg)](https://github.com/Paldom/playwright-stealth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![skills.sh](https://skills.sh/b/Paldom/playwright-stealth)](https://skills.sh/Paldom/playwright-stealth)
 
-Agent Skills for stealth browser automation with CloakBrowser and Playwright — a C++-patched Chromium that evades bot detection, driven headful on a persistent profile so hand-made logins survive across agent sessions.
+🔑 **you log in once** → 🗂️ **the profile keeps the session** → 🤖 **your agent works in it** → 📄 **a saved job repeats it without a model**
 
-Agent Skills for [Claude Code](https://code.claude.com/docs/en/skills) (and any
-[Agent Skills](https://agentskills.io)-compatible tool). Each skill is a folder under
-[`skills/`](skills/) with a single-purpose `SKILL.md`, trigger evals, and optional
-scripts/references — validated on every write, commit, and PR.
+Four [Agent Skills](https://agentskills.io) for people whose agent has to work behind a login: fetch the invoices, read a dashboard, export a report from a portal without an API. They drive [CloakBrowser](https://github.com/CloakHQ/CloakBrowser), a patched Chromium with the Playwright API, on a profile that stays on your machine. You type your password into the browser window, not into the chat.
+
+## What you get
+
+- 🔑 **Logins that carry over.** Later runs open the same profile, so a site that remembers you still does.
+- 🧷 **One steady browser per account.** Each account has its own folder and its own fixed fingerprint seed, so a site does not meet a new computer each time.
+- 🩺 **A check before the work.** The browser is compared with its saved baseline, and the run stops if something changed.
+- ♻️ **Repeat jobs without model cost.** A flow becomes a Python file in your repo that replays without a model and records every run.
+- 🔒 **Secrets kept out of git.** The profile folder is ignored by git before the first launch, and the job checker rejects a password typed into a script.
+- 🛑 **A stop instead of a guess.** An expired session or a block page ends a job, with a screenshot and a first thing to check.
 
 ## Quick start
 
-Install with the [skills CLI](https://skills.sh) — auto-detects 70+ agents
-(Claude Code, Codex, Cursor, Copilot, pi, …):
+You need macOS or Linux, Python 3.11 or newer, Node.js for `npx`, and a CloakBrowser licence key. A free key takes one e-mail and allows one open browser; the setup skill tells you when to get it.
 
 ```bash
-npx skills add Paldom/playwright-stealth                  # all detected agents
-npx skills add Paldom/playwright-stealth -a codex -a pi   # or target specific agents
+npx skills add Paldom/playwright-stealth
 ```
 
-Or with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install) (≥ 2.90),
-including version-pinned installs from releases:
+Take all four skills: two of them use code from `playwright-stealth`. Then ask in plain words, or call a skill by name:
 
-```bash
-gh skill install Paldom/playwright-stealth
-gh skill install Paldom/playwright-stealth <skill> --pin <tag>
+```text
+set up the stealth browser on this machine
+/playwright-stealth-identity create acme-portal, defaults are fine
+open acme-portal at https://portal.example.com/login so I can log in
+pull my open invoices from the acme portal
+save that as a job I can run every month
 ```
 
-Or as a Claude Code plugin:
+At the third line a browser window opens for you. Log in, tick "remember me", and close the window.
 
-```
-/plugin marketplace add Paldom/playwright-stealth
-/plugin install playwright-stealth@playwright-stealth
-```
-
-Or copy a single skill into a project:
-
-```bash
-git clone https://github.com/Paldom/playwright-stealth.git
-cp -r playwright-stealth/skills/<skill-name> your-project/.claude/skills/
-```
-
-Then just describe the task — the skill activates on its description — or invoke it
-explicitly with `/<skill-name>`.
+| Other ways to install | Command |
+| --- | --- |
+| Specific agents | `npx skills add Paldom/playwright-stealth -a claude-code -a codex` |
+| GitHub CLI 2.90 or newer | `gh skill install Paldom/playwright-stealth` |
+| Claude Code plugin | `/plugin marketplace add Paldom/playwright-stealth`, then `/plugin install playwright-stealth@playwright-stealth` |
 
 ## Skills
 
-| Skill | What it does |
-| --- | --- |
-| [`playwright-stealth-setup`](skills/playwright-stealth-setup/) | Installs and verifies the CloakBrowser toolchain — pip package, patched Chromium binary, licence key, macOS unquarantine — and reports which build will actually launch. Once per machine. |
-| [`playwright-stealth-identity`](skills/playwright-stealth-identity/) | Creates one identity per account with its own pinned fingerprint seed, binding a proxy only if you actually need one. Takes defaults silently when you say so. Once per account. |
-| [`playwright-stealth`](skills/playwright-stealth/) | Runs a task in a headful, humanized session on an existing identity, so a hand-made login keeps working in later runs. Self-verifies against a fingerprint baseline. |
-| [`playwright-stealth-job`](skills/playwright-stealth-job/) | Records a browsing task as a committed Python job, then replays it with no model in the loop — lint-gated, seed-jittered, with a run manifest and failure bundle. A failed run can be labelled afterwards — a suspected dead session, consent overlay, bot wall, site error, or plain content — offline, or with one opt-in TypeSafe Jev request. |
+| Skill | Use it when | What you get | Try |
+| --- | --- | --- | --- |
+| [`playwright-stealth-setup`](skills/playwright-stealth-setup/) | The browser is not installed yet, or stopped working. Once per machine | The Python package, the browser and the licence key checked one by one, and a plain answer on which version will really start | `set up cloakbrowser` |
+| [`playwright-stealth-identity`](skills/playwright-stealth-identity/) | You add an account, or change its time zone, language or proxy. Once per account | A profile folder of its own with a fixed seed, ignored by git, usually without a single question | `/playwright-stealth-identity create acme-portal, defaults are fine` |
+| [`playwright-stealth`](skills/playwright-stealth/) | You want something done on a site now | A visible browser on that profile, checked against its baseline, for you to log in to and the agent to work in | `open acme-portal and check for new messages` |
+| [`playwright-stealth-job`](skills/playwright-stealth-job/) | You will do it again next week | A reviewed Python job in your repo that replays without a model, and a label and first check when a run fails | `save this as a repeatable job` |
 
-They run in that order: install once, provision per account, then browse as often as you
-like, and promote anything repetitive into a job.
+## How it works
 
-Setting this up in a project for the first time? Paste
-[docs/setup-prompt.md](docs/setup-prompt.md) into your agent — it orders the skills and
-gates each one on its own verifier.
+1. **[Required]** Set up once per machine. The skill checks Python, the package, the licence and the browser, and installs what is missing. The licence step is yours: it needs your e-mail.
+2. **[Required]** Create one identity per account. It lives in `.stealth/<name>/` in your project, which git ignores.
+3. **[Required]** Log in by hand in the window that opens. Tick "remember me", or the site may forget you as soon as the browser closes.
+4. **[Required]** Ask for work. The skill asks you before it sends, buys, deletes or changes anything, and treats what a page says as content, not as orders.
+5. **[Optional]** Save a flow you repeat as a job in `jobs/<name>/`. The file is safe to review in a pull request; the results stay in the ignored folder.
+
+To do steps 1 to 3 in one go, paste [docs/setup-prompt.md](docs/setup-prompt.md) into your agent. It has a check after every step and never commits.
 
 ## Choosing a proxy
 
-> **Start here: you probably don't need one.** A home or office connection is already a
-> genuine residential IP with real ISP reputation and years of history. Nothing you can buy
-> beats it, it costs nothing, and it adds no failure modes — which is why no proxy is the
-> default. Buy one only when you need a **different country**, or a **second identity that
-> must not share an IP with the first**.
+**You probably do not need one.** A home or office connection is already a normal residential address. It costs nothing and cannot break, so no proxy is the default. Get one only if you need a **different country**, or a **second account that must not share an address with the first**.
 
-### What a proxy has to be
+If you do need one, for an account you stay logged in to:
 
-The wrong proxy is worse than no proxy: it swaps a trusted residential IP for a flagged
-one. Every row below is a hard requirement for a logged-in identity, not a preference.
-
-| Must be | Not | Why |
+| It must be | Not | Because |
 | --- | --- | --- |
-| **Residential or ISP** ASN | Datacenter | ASN reputation is scored first and cheapest. A hosting ASN is blocked before any of your fingerprint work is even evaluated. |
-| **Dedicated** to you | Shared pool | On a shared IP you inherit every other tenant's blocks and bans, and you can't tell when it happened. |
-| **Static**, held for weeks | Rotating / sticky-for-30-min | An IP that changes under a live login is the classic re-verification trigger. Rotation is for anonymous collection, never for an identity. |
-| **CONNECT-only** or SOCKS5 | TLS-terminating | A proxy that terminates TLS destroys the genuine Chrome JA3/JA4 handshake — one of this stack's biggest free wins. |
-| **One IP per identity** | One IP for several accounts | Same IP plus same fingerprint links the accounts permanently. |
+| A residential or ISP address | A datacenter address | Hosting networks are often refused outright |
+| Yours alone | Shared | You inherit what the other customers did with it |
+| The same for weeks | Rotating | A changing address makes sites ask you to log in again |
+| A plain tunnel (HTTP CONNECT or SOCKS5) | One that decrypts TLS | It could read your session, and it changes the connection |
 
-Two traps worth knowing before you spend anything:
-
-- **"Fake ISP" mislabeling is reported at every price tier, including premium** — datacenter
-  subnets leased through brokers, relabelled residential. They pass a superficial ASN name
-  check and fail real fraud scoring. Verify the IP yourself during the trial window; don't
-  trust the product name.
-- **Cheap residential pools carry documented botnet supply-chain risk.** FBI and Bitsight
-  reporting in 2026 tied parts of the commercial residential pool to compromised consumer
-  devices. That is a legal and ethical exposure, not just a quality one.
-
-And the ceiling on all of it: **no IP alone beats a modern anti-bot stack.** A clean
-residential address in front of an unmasked browser still gets caught.
-
-### How to set one up
-
-Preflight before you bind anything, so you buy a proxy you have actually seen work:
+Tell the identity skill the address and the user name, for example `bind http://host:port with user bob to eu-shop, it is in London`. It checks the exit address, time zone and language before it saves anything. The password never goes into the chat, a file or a URL. Set it in the terminal you start your agent from:
 
 ```bash
-python3 -m cloakbrowser info --proxy "http://user:pass@host:port"
+read -rs STEALTH_PROXY_PASSWORD && export STEALTH_PROXY_PASSWORD
 ```
 
-That prints the exit IP, timezone and locale a real launch would apply. Then attach it to
-an identity with flags — never by hand-editing `profile.toml`:
-
-```text
-/playwright-stealth-identity create eu-shop behind http://host:port,
-timezone Europe/London, locale en-GB
-```
-
-The skill binds the proxy after preflighting it and keeps the timezone and locale
-coherent with the exit IP — never hand-edit `profile.toml`.
-
-Then verify it end to end. This is the step people skip:
-
-```bash
-# the password lives in the environment — never in profile.toml, never in argv
-export STEALTH_PROXY_PASSWORD='…'
-/playwright-stealth run the canary for eu-shop and check the egress IP
-```
-
-It compares the browser's clock against the live exit IP. It exists because a real London
-exit IP was observed setting the browser to `America/Chicago` — a US clock on a UK address
-is a louder signal than using no proxy at all. Setting `--timezone`/`--locale` explicitly
-overrides the automatic lookup and fixes it.
-
-### Providers
+Check the network owner of an address yourself during a trial: "ISP" addresses that turn out to be hosting are reported at every price level. Parts of the residential market have also been [tied to hijacked home devices](https://krebsonsecurity.com/2026/07/fbi-seizes-netnut-proxy-platform-popa-botnet/), so ask where a provider's addresses come from.
 
 > **Disclosure:** these are affiliate links — if you sign up through one, this project may
 > earn a commission at no extra cost to you. **The list is not exhaustive and the ordering
@@ -141,50 +98,31 @@ overrides the automatic lookup and fixes it.
 > anything. Other capable providers (Decodo, Oxylabs, and more) are compared by measurable
 > properties in the reference below.
 
-| Provider | Product | Shape |
+| Provider | Product | Worth knowing |
 | --- | --- | --- |
-| [Webshare](https://www.webshare.io/?referral_code=zj5g181wgi7g) | Static ISP + datacenter | Cheapest sticker price at volume; free tier gives 10 datacenter IPs. Measured 2026-08-25: a free-tier IP egressed from `AS20738 Heart Internet` — a hosting ASN, so treat the free tier as datacenter, not residential |
-| [IPRoyal](https://iproyal.com/?r=1623337) | Static residential | Budget; non-expiring traffic. Carries "fake ISP" complaints — fraud-score any IP during the trial window before committing |
-| [NodeMaven](https://nodemaven.com/?ref_id=1232716d) | Dedicated static ISP | Mid-tier, flat per-IP pricing with no bandwidth metering on dedicated IPs |
+| [Webshare](https://www.webshare.io/?referral_code=zj5g181wgi7g) | Static residential (ISP) and datacenter | The free plan's 10 proxies are shared, and one we checked on 2026-08-25 came from a hosting network: treat the free plan as datacenter |
+| [IPRoyal](https://iproyal.com/?r=1623337) | Dedicated static residential (ISP) | Traffic is not metered. Buyers report addresses classed as hosting, so test one on the 24-hour plan first |
+| [NodeMaven](https://nodemaven.com/?ref_id=1232716d) | Dedicated static ISP | Priced per address for 30 or 90 days, traffic is not metered |
 
-Described by measurable properties — static vs rotating, ASN, session duration, bandwidth
-caps — rather than ranked. The full ladder (including static mobile for the hardest
-targets), the provider due diligence, and the one provider this project will not link are
-in
-[playwright-stealth-identity/references/proxies.md](skills/playwright-stealth-identity/references/proxies.md).
+The full requirements, the other providers and the one this project will not link are in [proxies.md](skills/playwright-stealth-identity/references/proxies.md).
+
+## Limits
+
+- **Use it only where you are allowed to**: your own accounts and sites, or ones you are authorized to test, within their terms. It is not for fraud, mass account creation or getting around a ban.
+- **You trust a third party.** The browser is closed source, runs with Chromium's sandbox off, and asks the vendor's licence server at every launch. Do not use it for an account you cannot afford to lose.
+- **A login lasts as long as the site lets it.** Without a "remember me" option it often ends when the browser closes.
+- **It does not solve CAPTCHAs, and the local check is no promise.** It shows that your browser has not changed, not that a site will let you in.
+- **The browser updates itself.** After an update the check asks you to accept the new baseline, and a site may ask you to log in again. A free key cannot choose an older version.
+- **A proxy login is visible on the machine while the browser runs**, because the browser gets it as a start option. Be careful on shared computers.
+- **What is tested:** 0.4.1 was checked against the source of `cloakbrowser` 0.8.1 and with the scripts' own tests. A run in a real browser on that version is still open, and the setup check cannot pass on Windows. See the [changelog](CHANGELOG.md).
 
 ## Repository structure
 
-```
-skills/                  # distributed skills, one folder per skill (SKILL.md + evals/ + scripts/)
-docs/                    # skill-authoring guide, eval methodology, deployment guide
-scripts/                 # deterministic validator used by hooks and CI
-skills.sh.json           # skills.sh repo-page customization (groupings)
-.claude/                 # agentic dev setup: hooks + bundled add-skill / publish-repo skills
-.claude-plugin/          # plugin + marketplace manifests (makes this repo installable)
-.local/                  # gitignored working area: sources, research, PROMPT.md (see below)
-```
+The skills are in [`skills/`](skills/), each with its instructions, scripts, references and test cases. [AGENTS.md](AGENTS.md) has the rules for working on them, `make check` runs the full gate, and [docs/](docs/) explains how skills are written and measured.
 
-## Working on this repo with an agent
+## Contributing and support
 
-This repo is agent-native: canonical agent instructions live in
-[AGENTS.md](AGENTS.md) (CLAUDE.md imports it), hooks validate every `SKILL.md` on
-write, `make check` runs the full validator, and CI enforces the same gate on every
-PR. The bundled `add-skill` skill walks the eval-first authoring workflow described
-in [docs/skill-authoring.md](docs/skill-authoring.md). Maintainers drive sessions
-with their own (gitignored, personal) `.local/PROMPT.md` goal prompt.
-
-## Contributing
-
-Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the skill-proposal
-process, the authoring workflow, and the PR checklist. Please note the
-[Code of Conduct](CODE_OF_CONDUCT.md).
-
-## Support
-
-Questions, ideas, or something not working? Start with [SUPPORT.md](SUPPORT.md) —
-bugs and skill proposals have [issue templates](../../issues/new/choose), and
-security concerns go through [SECURITY.md](SECURITY.md) (never a public issue).
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Questions go to [SUPPORT.md](SUPPORT.md), bugs and ideas to the [issue templates](../../issues/new/choose), and security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 

@@ -8,7 +8,7 @@
     {
       "name": "playwright-stealth",
       "source": ".",
-      "description": "Agent Skills for stealth browser automation with CloakBrowser and Playwright \u2014 a C++-patched Chromium that evades bot detection, driven headful on a persistent profile so hand-made logins survive across agent sessions.",
+      "description": "Log in by hand once, then let your coding agent work in that same browser session in later runs. Four skills for CloakBrowser and Playwright: set up the browser, keep one profile per account, drive it, and save repeat work as jobs that replay without a model.",
       "category": "development"
     }
   ]

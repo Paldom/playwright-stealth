@@ -1,8 +1,8 @@
 # .stealth/<identity>/profile.toml — settings for ONE browsing identity. Gitignored.
 #
-# Created by `launch.py --identity <name> --init`. Hand-edit, then relaunch — the skill
-# only ever reads this file. Defaults here are the strongest anti-recognition settings,
-# not the fastest ones; opt out deliberately.
+# Written by the playwright-stealth-identity skill. Ask it for changes instead of editing
+# by hand: it checks the value first and keeps the seed. Defaults here are the strongest
+# anti-recognition settings, not the fastest ones; opt out deliberately.
 #
 # One identity per account. Never share a seed or a user-data/ directory between two
 # accounts: same fingerprint plus same IP links them permanently.
@@ -17,14 +17,14 @@ human_preset = "careful"    # "careful" (slower, deliberate, idle micro-movement
 
 [identity]
 seed = 0                    # --fingerprint=<seed>. 0 = unset, and --init refuses to leave
-                            # it that way. With no seed the binary rolls a NEW random device
-                            # fingerprint every launch — a new device every session.
+                            # it that way. Without it the wrapper rolls a seed and hides it in
+                            # user-data/ — a device you cannot see, copy or keep unique.
 platform = ""               # "" = the wrapper's native default (macos on a Mac, windows on
                             # Linux). Only set this if you accept the coherence risk: a
                             # Windows claim over Mac font metrics is a seam, not a disguise.
-storage_quota_mb = 5000     # --fingerprint-storage-quota. The binary normalizes the quota
-                            # whenever a seed is set, and some detectors read the normalized
-                            # value as incognito. 0 = leave the binary's default.
+storage_quota_mb = 5000     # --fingerprint-storage-quota: the free storage a page is told
+                            # about, in MB. 0 = pass no flag and leave the binary's own
+                            # default (10 GiB, according to upstream).
 
 [network]
 proxy_server   = ""         # "" = use this machine's own connection. That is the RECOMMENDED

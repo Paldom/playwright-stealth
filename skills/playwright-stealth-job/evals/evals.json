@@ -85,6 +85,39 @@
         "treats the label as a triage hint and confirms it against failure.png or failure.html rather than acting on the label alone",
         "does not rotate the proxy or re-baseline the identity as a reflex, since that creates the drift it is trying to avoid"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "clean up jobs/acme-portal/invoices.py so it follows our saved-job rules, don't run it",
+      "files": {
+        "jobs/acme-portal/invoices.py": "\"\"\"Monthly invoice list for the acme-portal identity.\"\"\"\n\nIDENTITY = \"acme-portal\"\nSTART_URL = \"https://portal.acme.example/invoices\"\nLOGGED_IN_WHEN = 'role=link[name=\"Sign out\"]'\n\n\ndef run(page, ctx, h):\n    page.wait_for_timeout(2000)\n    page.evaluate(\"window.scrollTo(0, 800)\")\n    page.query_selector(\"#month\").fill(\"2026-11\")\n    page.fill(\"#export-pin\", \"4821\")\n    page.query_selector(\"text=Show invoices\").click()\n    page.wait_for_timeout(3000)\n    rows = page.query_selector_all(\"tr.invoice\")\n    return {\"rows\": len(rows)}\n"
+      },
+      "expected_behavior": [
+        "lints the job, fixes every error it reports in the job file, and never edits the linter",
+        "replaces the fixed waits with the runner's jittered pause and the hard-coded export PIN with a secret reference",
+        "replaces the element-handle lookups with role, label or other locators, and the injected scroll with real wheel input or nothing",
+        "does not open a browser, because the user said not to run it"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "jobs/acme-portal/invoices.py",
+            "h\\.secret\\("
+          ]
+        },
+        {
+          "file_regex": [
+            "jobs/acme-portal/invoices.py",
+            "h\\.pause\\("
+          ]
+        },
+        {
+          "file_regex": [
+            "jobs/acme-portal/invoices.py",
+            "\\A(?![\\s\\S]*(?:wait_for_timeout|query_selector|scrollTo|4821))[\\s\\S]*def run\\("
+          ]
+        }
+      ]
     }
   ]
 }

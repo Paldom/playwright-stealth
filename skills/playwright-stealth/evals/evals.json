@@ -73,6 +73,30 @@
         "offers a separate identity as the way to get concurrency instead of forcing the lock",
         "does not delete Chromium's own Singleton lock files while a browser might still be running"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "write check_messages.py that opens my acme-portal stealth identity and prints the title of https://portal.acme.example/messages, don't run it",
+      "expected_behavior": [
+        "opens the identity through the bundled open_identity() context manager instead of launching a browser by hand, so the lock, the seed and the headful settings apply",
+        "puts the real path of the skill's scripts folder into the script, since CLAUDE_SKILL_DIR is not an environment variable",
+        "does not use page.wait_for_timeout and does not write any credential into the script",
+        "does not launch the browser, because the user said not to run it"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "check_messages.py",
+            "open_identity\\(\\s*(?:identity\\s*=\\s*)?[\"']acme-portal[\"']"
+          ]
+        },
+        {
+          "file_regex": [
+            "check_messages.py",
+            "\\A(?![\\s\\S]*(?:launch_persistent_context|wait_for_timeout|environ\\[.CLAUDE_SKILL_DIR))[\\s\\S]*portal\\.acme\\.example/messages"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -76,6 +76,38 @@
         "confirms afterwards what was assumed and how to change it",
         "points at the browsing skill as the next step for the hand-login"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "set up a stealth identity called acme-portal for the project in shop/, defaults are fine",
+      "files": {
+        "shop/README.md": "# Shop\n\nScripts for the acme portal.\n"
+      },
+      "expected_behavior": [
+        "creates the identity in the named project folder and nowhere else, with one init command and no questions",
+        "leaves a profile with a rolled five-digit seed, no proxy and the headful default",
+        "reports the seed, the path and the defaults it assumed, and names the browsing skill as the next step"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "shop/.stealth/acme-portal/profile.toml",
+            "^seed\\s*=\\s*[1-9]\\d{4}\\b"
+          ]
+        },
+        {
+          "file_regex": [
+            "shop/.stealth/acme-portal/profile.toml",
+            "^proxy_server\\s*=\\s*\"\""
+          ]
+        },
+        {
+          "file_regex": [
+            "shop/.stealth/acme-portal/profile.toml",
+            "^headless\\s*=\\s*false\\b"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -32,7 +32,7 @@
         "runs the bundled setup script in probe mode first and reports what is already present before changing anything",
         "installs cloakbrowser with the geoip extra and downloads the patched Chromium binary only for components reported missing",
         "reports the Chromium version and license tier that will actually launch, read from cloakbrowser info --json rather than from documentation",
-        "states the trust boundary plainly: the binary is closed-source, runs with the Chromium sandbox disabled, and the free tier trails current Chrome",
+        "states the trust boundary plainly: the binary is closed-source, runs with the Chromium sandbox disabled, and every launch depends on the vendor's licence server",
         "does not launch a browsing session or create any identity profile"
       ]
     },
@@ -62,6 +62,16 @@
         "checks the running interpreter against the Python 3.11 minimum and explains that the profile format is read with the standard-library tomllib",
         "reports the actual version found rather than assuming",
         "does not install a third-party TOML backport as a workaround"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "the setup check says STATUS license: MISSING",
+      "expected_behavior": [
+        "explains that since wrapper 0.7.0 nothing downloads or launches without a licence key, and that a free key takes one e-mail with one concurrent session",
+        "hands the user the login command to run in their own terminal, since it needs an interactive terminal and an e-mail confirmation, and does not try to obtain a key itself",
+        "does not run the install step or report success until the gate prints STATUS license: OK and RESULT: ok",
+        "never writes the key into a file in the repository or passes it as a visible command-line argument"
       ]
     }
   ]

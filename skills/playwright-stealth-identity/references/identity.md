@@ -1,8 +1,8 @@
 # Identity provisioning reference
 
 Authoritative on what an identity *is*, what every `profile.toml` key means, and how those
-keys become launch arguments. Verified 2026-08-25 against `cloakbrowser` 0.5.8 wrapper
-source.
+keys become launch arguments. Verified 2026-12-23 against the `cloakbrowser` 0.8.1 wrapper
+source and README.
 
 **Contents:** [Layout](#layout) · [Why the seed is mandatory](#why-the-seed-is-mandatory) ·
 [Settings](#settings) · [Derivation rules](#derivation-rules) ·
@@ -30,18 +30,22 @@ re-checks with `git check-ignore`.
 
 ## Why the seed is mandatory
 
-CloakBrowser is stealthy with zero flags: the binary generates a **random** fingerprint
-seed at startup and derives canvas, WebGL, audio, fonts, client rects, GPU, hardware
-concurrency, device memory and screen metrics from it. Verified in the wrapper source —
-`get_default_stealth_args()` calls `random.randint(10000, 99999)` on every invocation.
+CloakBrowser derives canvas, WebGL, audio, fonts, client rects, GPU, hardware
+concurrency, device memory and screen metrics from a fingerprint seed. With no
+`--fingerprint` flag the wrapper rolls one: a fresh random seed for every non-persistent
+launch (`get_default_stealth_args()`), and since 0.6.0 one seed per persistent profile,
+written to `user-data/.cloakbrowser-seed` on first launch and reused afterwards.
+Verified in the 0.8.1 wrapper source (`persistent_seed_args()`), which also skips that
+file whenever `--fingerprint` is already in `args`.
 
-For an anonymous one-shot fetch that is ideal. For a *logged-in* identity it is the
-problem: every launch presents a different device to a site that already knows your
-cookie, which is the classic re-verification trigger.
+That wrapper default is better than it was, and still not what a logged-in identity
+needs: the seed lives inside Chromium's tree, invisible to `profile.toml`, lost with a
+profile wipe, and nothing stops two identities from rolling the same one.
 
-`--fingerprint=<seed>` fixes the device. `--init` rolls a seed that no sibling identity
-already uses, because a shared seed gives two accounts the same device fingerprint and
-links them permanently. `seed = 0` is a hard error at launch, never a silent fallback.
+`--fingerprint=<seed>` from `profile.toml` fixes the device where you can see it.
+`--init` rolls a seed that no sibling identity already uses, because a shared seed gives
+two accounts the same device fingerprint and links them permanently. `seed = 0` is a hard
+error at launch, never a silent fallback.
 
 ## Settings
 
@@ -52,8 +56,8 @@ links them permanently. `seed = 0` is a hard error at launch, never a silent fal
 | `browser.human_preset` | `"careful"` | `"careful"` (slower, deliberate, idle micro-movements between actions) or `"default"` (normal speed). Those are the only two values the wrapper accepts. |
 | `identity.seed` | rolled by `--init` | `--fingerprint=<seed>`. The device identity. Never 0. |
 | `identity.platform` | `""` | `""` leaves the wrapper's native default (`macos` on a Mac, `windows` on Linux). Setting it forces `--fingerprint-platform`. |
-| `identity.storage_quota_mb` | `5000` | `--fingerprint-storage-quota`. The binary normalizes the quota whenever a seed is set, and quota-based incognito checks read the normalized value as private browsing. `0` leaves the binary default. |
-| `network.proxy_server` | `""` | `""` uses this machine's own connection. Otherwise `http://host:port` or `socks5://host:port`. |
+| `identity.storage_quota_mb` | `5000` | `--fingerprint-storage-quota`: the free storage a page is told about, in MB. `0` passes no flag and leaves the binary's own default, which upstream documents as 10 GiB, like a regular Chrome profile. |
+| `network.proxy_server` | `""` | `""` uses this machine's own connection. Otherwise `http://host:port` or `socks5://host:port`, without a login: `--proxy` refuses one. |
 | `network.proxy_username` | `""` | Password comes from `STEALTH_PROXY_PASSWORD` only. |
 | `network.proxy_bypass` | `""` | Hosts that skip the proxy. |
 | `network.geoip` | `true` | Derives timezone and locale from the proxy exit IP. Applies only with a proxy. |
@@ -76,8 +80,8 @@ result for a real profile).
 - `seed <= 0`, non-integer, or a TOML boolean → **hard error**. Never launch unseeded.
 - `platform == ""` → do not pass `--fingerprint-platform` at all. Coherence beats
   disguise: a Windows claim over Mac font metrics and a Mac GPU is a seam.
-- `storage_quota_mb > 0` → pass `--fingerprint-storage-quota=<mb>`; otherwise warn that
-  the normalized default can read as incognito.
+- `storage_quota_mb > 0` → pass `--fingerprint-storage-quota=<mb>`; otherwise pass nothing
+  and note that the binary's own default applies.
 - `proxy_server == ""` → build no proxy dict, pass `geoip=False` explicitly, and pass no
   WebRTC flag. With no proxy, `geoip=True` would resolve this machine's own public IP
   through third-party echo services (`ipify.org`, `checkip.amazonaws.com`) to tell the
@@ -92,9 +96,9 @@ result for a real profile).
 - **Never** pass `user_agent`. A `--user-agent` override does not update Client Hints, and
   the resulting `Sec-CH-UA*` mismatch is trivially detected.
 
-Two things the wrapper does that you cannot turn off: it passes `--no-sandbox`, and in
-headed mode `--ignore-gpu-blocklist`. Removing them requires `stealth_args=False`, which
-would remove the fingerprint patches too.
+Two things the wrapper does that you cannot turn off here: it passes `--no-sandbox`, which
+only `stealth_args=False` removes, together with the fingerprint flags; and in headed mode
+it always passes `--ignore-gpu-blocklist`.
 
 ## Interview policy
 

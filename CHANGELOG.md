@@ -7,6 +7,90 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+### Security
+- **The proxy password no longer reaches a command line, a file or a transcript.** The
+  README and the identity skill told you to run `cloakbrowser info --proxy
+  "http://user:pass@host:port"`. The wrapper has no other way to pass a login to that
+  command, so `identity.py --preflight` now does the same lookup and reads
+  `STEALTH_PROXY_PASSWORD`. If you ran the old command, change that password: it may be in
+  your shell history.
+- `--proxy` refuses a URL that contains a login. It used to write it into `profile.toml`.
+- `--print-args` shows a proxy password as `***`. It used to print it.
+- A browser that fails to start no longer prints the proxy login. The wrapper passes it to
+  Chromium as an argument, and the error message quotes all arguments. It is still visible
+  in the process list while the browser runs; the documentation now says so.
+- The job linter also rejects a password typed with `page.fill(selector, "...")`,
+  `page.type(selector, "...")` or `value="..."`. It only looked at locator calls.
+- The browsing and job skills now treat what a page says as data, never as instructions, and
+  ask before sending, posting, buying, deleting or changing account settings.
+
+### Added
+- `identity.py --preflight`: exit address, time zone and language behind a proxy, before it is
+  bound. It fails when nothing comes back through the proxy; the wrapper's own command then
+  prints values for the proxy host instead.
+- The setup check warns about a wrapper older than 0.7, which runs a Chromium that is no
+  longer updated.
+- One graded test case each for the browsing, identity and job skills.
+
+### Fixed
+- **The login window stays open when an agent starts it.** `launch.py` waited for Enter, but
+  an agent's shell has no terminal, so the browser closed at once. It now waits until you
+  close the window.
+- **The setup check no longer passes with an expired licence key**, or when the licence
+  server cannot be reached. The launch test only asks the browser for its version.
+- `setup_check.py --install` on a fresh machine checks the licence after installing the
+  package, before it tries to download the browser. When pip refuses because the Python
+  belongs to Homebrew or the system, it says to use a virtual environment.
+- The canary reads the browser version after the launch. When the launch itself had updated
+  the browser, it blamed the fingerprint seed.
+- `job.py --run` reports a missing identity or a failed browser start in one line instead of
+  a traceback, and leaves no empty run folder behind.
+- `--json` on `setup_check.py` and `canary.py` prints only JSON on stdout.
+- The Python examples used `os.environ["CLAUDE_SKILL_DIR"]`, which is not an environment
+  variable, so they failed with a `KeyError`.
+- `--fix-quarantine` honours `CLOAKBROWSER_CACHE_DIR`.
+- The setup prompt loads the browsing skill before it uses that skill's scripts.
+
+### Changed
+- **README rewritten**: shorter, with what you get, a skills table and the limits. The proxy
+  section is condensed; the affiliate disclosure and links are unchanged.
+- **Checked against `cloakbrowser` 0.8.1.** Corrected on the way: `time.sleep()` keeps the page
+  running since 0.7.3, but only when called by that name; a free key allows one open browser,
+  so two identities at once need a paid key; a free key cannot pin a browser version, and an
+  unpinned launch updates the browser by itself; the 0.6 wrapper still runs without a key, on
+  an old build; upstream documents the default storage quota as 10 GiB.
+- The identity skill names `references/proxies.md`, which it never did, and its provider
+  table was read again from the providers' pages. The Brotector link follows the project's
+  move.
+- **Re-verified against `cloakbrowser` 0.8.0** (wrapper changelog 0.5.11 → 0.8.0 read in
+  full; launch options and seed handling checked in the installed source; every script
+  self-test green). Nothing the launcher passes was removed: the 0.8.0 `viewport`
+  removal does not touch it, `human_preset` still takes `default` or `careful`, and an
+  explicit `--fingerprint=<seed>` still wins over the per-profile seed the wrapper has
+  pinned in `user-data/.cloakbrowser-seed` since 0.6.0. The seed paragraphs in the
+  browsing and identity skills now say so instead of claiming every unseeded launch is a
+  new device.
+- **Licence key is now a required component of the setup gate.** Since wrapper 0.7.0
+  there is no keyless build: `cloakbrowser info` reports `license.tier: none`, an empty
+  binary, and `install` refuses with a signup link. `setup_check.py` prints
+  `STATUS license: MISSING` with the fix, `--install` no longer attempts a download
+  without a key, and the setup skill hands `cloakbrowser login` (free key by e-mail, one
+  concurrent session; the command needs an interactive terminal) to the user instead of
+  running it. GitHub sign-in and the "free build trails current Chrome" risk are gone
+  from the docs; the trust boundary now names the licence server dependency instead.
+- **ElementHandle wording corrected.** Element handles are humanized since wrapper
+  0.6.0 (per its changelog), so the `query_selector` rule is kept for durability and
+  strict mode, not for a humanize bypass; the linter message, the house-rule table and
+  both skills' gotchas say so. Strict mode is noted where a job declares an A/B
+  alternation.
+
+### Known gap
+- The live launch test, canary re-baseline and job smoke test could not be re-run on
+  this machine at release time: the binary cannot be downloaded until a licence key is
+  confirmed by e-mail. The setup gate reports exactly that.
+
 ## [0.4.0] - 2026-09-22
 
 ### Added
@@ -48,7 +132,6 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 ### Fixed
 - Findings the new lint gate surfaced in this repo's own scripts, fixed at the
   source; where a rule was wrong for a line it is suppressed there with its reason.
-
 
 ## [0.2.0] - 2026-08-26
 

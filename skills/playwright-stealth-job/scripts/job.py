@@ -56,9 +56,9 @@ NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 # Calls that silently strip humanization or emit a documented bot tell.
 BANNED_CALLS = {
     "wait_for_timeout": "emits CDP traffic that behavioural scoring reads — use h.pause()",
-    "query_selector": "returns an ElementHandle, which bypasses every humanize patch — "
-    "use page.get_by_role(...) / page.locator(...)",
-    "query_selector_all": "returns ElementHandles, which bypass every humanize patch",
+    "query_selector": "returns an ElementHandle, which goes stale on re-render and skips "
+    "strict mode — use page.get_by_role(...) / page.locator(...)",
+    "query_selector_all": "returns ElementHandles, which go stale and skip strict mode",
     "set_input_files": "not humanized; drive the file chooser through the page instead",
 }
 # Substrings that are a bot tell whenever they appear inside evaluated JS.
@@ -144,14 +144,19 @@ def lint_source(src: str, path: str = "<job>") -> list[dict]:
                     "evaluate() runs in the page; fine for reading data, never for input",
                 )
 
-        # A literal typed into a secret-looking target is a credential in git.
-        if attr in TYPING_CALLS and node.args:
+        # A literal typed into a secret-looking target is a credential in git. The target is
+        # the locator chain, or the selector in page.fill(selector, value).
+        if attr in TYPING_CALLS:
+            named = {k.arg: k.value for k in node.keywords}
+            selector = named.get("selector") or (node.args[0] if len(node.args) > 1 else None)
+            typed = named.get("value") or named.get("text") or (node.args or [None])[-1]
             target = ast.get_source_segment(src, node.func) or ""
-            first = node.args[0]
+            if selector is not None:
+                target += f"({ast.get_source_segment(src, selector)})"
             if (
                 SECRETISH.search(target)
-                and isinstance(first, ast.Constant)
-                and isinstance(first.value, str)
+                and isinstance(typed, ast.Constant)
+                and isinstance(typed.value, str)
             ):
                 add(
                     "error",
@@ -297,7 +302,6 @@ def run_job(identity: str, job: str, root: str, seed: int | None, keep_trace: bo
     base = runs_root(root, identity, job)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     run_dir = os.path.join(base, stamp)
-    os.makedirs(run_dir, mode=0o700, exist_ok=True)
 
     sys.path.insert(0, os.path.join(SKILL_DIR, "..", "playwright-stealth", "scripts"))
     from launch import open_identity
@@ -307,6 +311,8 @@ def run_job(identity: str, job: str, root: str, seed: int | None, keep_trace: bo
     print(f"STATUS job: {identity}/{job} sha={sha} seed={seed}")
     last_status: int | None = None
     with open_identity(identity, root) as ctx:
+        # Only now: a run that never got a browser must not leave an empty run directory.
+        os.makedirs(run_dir, mode=0o700, exist_ok=True)
         traced = False
         with contextlib.suppress(Exception):
             ctx.tracing.start(screenshots=True, snapshots=True)
@@ -503,6 +509,19 @@ def run(page, ctx, h):
         '    page.get_by_label("Search").fill("invoices")'
     )
     assert not [p for p in lint_source(src) if p["level"] == "error"]
+    # The page-level forms name the field in the selector, or pass the value by keyword.
+    head = 'IDENTITY = "x"\nLOGGED_IN_WHEN = "y"\ndef run(page, ctx, h):\n    '
+    for call, caught in (
+        ('page.fill("#password", "hunter2")', True),
+        ('page.type("#password", "hunter2", delay=60)', True),
+        ('page.fill(selector="#password", value="hunter2")', True),
+        ('page.get_by_label("Password").fill(value="hunter2")', True),
+        ('page.fill("#password", h.secret("ACME_PW"))', False),
+        ('page.fill("#search", "invoices")', False),
+        ('page.get_by_label("Search").fill("password reset")', False),
+    ):
+        rules = {p["rule"] for p in lint_source(head + call) if p["level"] == "error"}
+        assert ("secret-literal" in rules) is caught, (call, rules)
     # The secret helper is the sanctioned form and must lint clean.
     src = (
         'IDENTITY = "x"\nLOGGED_IN_WHEN = "y"\ndef run(page, ctx, h):\n'
@@ -620,6 +639,10 @@ def main() -> int:
         ap.error("pick a mode: --new, --lint, --run, --list")
     except JobError as exc:
         print(f"JOB-ERROR: {exc}", file=sys.stderr)
+        print("RESULT: fail")
+        return 1
+    except Exception as exc:  # no identity, a held lock, a browser that did not start
+        print(f"JOB-ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("RESULT: fail")
         return 1
     return 2

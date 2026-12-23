@@ -4,27 +4,28 @@
 An identity is a directory in the consuming project, all of it gitignored:
 
     <project>/.stealth/<identity>/
-        profile.toml    settings (hand-editable, read with stdlib tomllib)
+        profile.toml    settings (written by the identity skill, read with stdlib tomllib)
         user-data/      CloakBrowser user_data_dir — cookies, saved logins, localStorage
         baseline.json   canary fingerprint baseline (written by canary.py)
         .lock           single-writer guard
 
 RESUMING IS JUST RELAUNCHING with the same `user-data/` and the same
 `--fingerprint=<seed>`. There is no export/import step. The seed is what keeps the
-*device* constant: with no seed flag the binary rolls a fresh random fingerprint every
-launch, so a site that fingerprints the session sees a new device each time.
+*device* constant, and it comes from profile.toml so you can see it and no two identities
+share one; without it the wrapper would roll its own and keep it inside user-data/.
 
 Modes:
   --init          scaffold the identity, roll a unique seed, enforce the gitignore guard
   --check         preflight only (no launch), exit 0/1
   --print-args    show the exact launch kwargs this profile resolves to, then exit
-  (default)       launch headful and hold the browser open until Enter / Ctrl-C
+  (default)       launch headful and hold the browser open until Enter / Ctrl-C, or, when
+                  no terminal is attached, until its last window is closed
   --self-test     pure logic checks, no browser, no network
 
 Agent code should not re-derive any of this — import the context manager instead:
 
-    import os, sys
-    sys.path.insert(0, os.path.join(os.environ["CLAUDE_SKILL_DIR"], "scripts"))
+    import sys
+    sys.path.insert(0, "/path/to/playwright-stealth/scripts")    # the folder of this file
     from launch import open_identity
 
     with open_identity("acme-portal") as ctx:      # lock + seed + humanize handled
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import re
@@ -92,7 +94,9 @@ def read_profile(path: str) -> dict:
         with open(path, "rb") as fh:
             return tomllib.load(fh)
     except FileNotFoundError:
-        raise PreflightError(f"no {path} — run this script with --init first") from None
+        raise PreflightError(
+            f"no {path} — the playwright-stealth-identity skill creates it (identity.py --init)"
+        ) from None
     except tomllib.TOMLDecodeError as exc:
         raise PreflightError(f"{path} is not valid TOML: {exc}") from None
 
@@ -115,8 +119,8 @@ def derive(cfg: dict) -> tuple[dict, list[str]]:
     # sail through and produce `--fingerprint=True`.
     if not isinstance(seed, int) or isinstance(seed, bool) or seed <= 0:
         raise PreflightError(
-            "identity.seed is unset (0). An unseeded launch rolls a NEW random device "
-            "fingerprint every time, which is exactly what this skill exists to prevent. "
+            "identity.seed is unset (0). Without it the wrapper rolls its own seed and keeps "
+            "it inside user-data/, where you cannot see it or keep it unique. "
             "Run with --init to roll and persist a seed."
         )
 
@@ -134,9 +138,7 @@ def derive(cfg: dict) -> tuple[dict, list[str]]:
         args.append(f"--fingerprint-storage-quota={quota}")
     else:
         notes.append(
-            "storage quota left at the binary's normalized value — some detectors "
-            "read that as incognito; set identity.storage_quota_mb to present as a "
-            "regular profile"
+            "storage quota left at the binary's own default (identity.storage_quota_mb is 0)"
         )
 
     kwargs: dict = {
@@ -161,6 +163,11 @@ def derive(cfg: dict) -> tuple[dict, list[str]]:
     proxy_server = (net.get("proxy_server") or "").strip()
     if proxy_server:
         proxy = {"server": proxy_server}
+        if "@" in proxy_server:
+            notes.append(
+                "network.proxy_server carries a login in the file — clear it, set "
+                "--proxy-user, and export STEALTH_PROXY_PASSWORD instead"
+            )
         username = (net.get("proxy_username") or "").strip()
         if username:
             proxy["username"] = username
@@ -204,6 +211,21 @@ def derive(cfg: dict) -> tuple[dict, list[str]]:
         notes.append("explicit timezone/locale override geoip for the fields you set")
 
     return kwargs, notes
+
+
+def hide_credentials(text: str) -> str:
+    """Mask `user:password@` in every URL of `text`."""
+    return re.sub(r"(?<=://)[^\s/@]+@", "***@", text)
+
+
+def printable(kwargs: dict) -> dict:
+    """The launch kwargs without the proxy login: --print-args output lands in transcripts."""
+    if "proxy" not in kwargs:
+        return kwargs
+    proxy = {**kwargs["proxy"], "server": hide_credentials(kwargs["proxy"]["server"])}
+    if "password" in proxy:
+        proxy["password"] = "***"  # noqa: S105 - the mask, not a credential
+    return {**kwargs, "proxy": proxy}
 
 
 # ------------------------------------------------------------------------- locking
@@ -446,6 +468,13 @@ def settings_from_args(args) -> dict:
     settings: dict = {}
     if args.proxy is not None:
         proxy = args.proxy.strip()
+        if "@" in proxy:
+            # Never echo the value: it holds the password.
+            raise PreflightError(
+                "--proxy must not contain a login — it would be visible in `ps` and written "
+                "to profile.toml. Pass scheme://host:port, the user with --proxy-user, and "
+                "the password in STEALTH_PROXY_PASSWORD"
+            )
         if proxy and not re.match(r"^(https?|socks5)://", proxy):
             raise PreflightError(
                 f"--proxy {proxy!r} must start with http://, https:// or socks5:// "
@@ -551,7 +580,14 @@ def open_identity(identity: str, root: str = ".", force: bool = False):
     from cloakbrowser import launch_persistent_context
 
     with profile_lock(os.path.join(idir, LOCK_NAME), force=force):
-        ctx = launch_persistent_context(user_data_dir, **kwargs)
+        try:
+            ctx = launch_persistent_context(user_data_dir, **kwargs)
+        except Exception as exc:
+            # A failed launch quotes the browser's whole command line, and the wrapper puts
+            # the proxy login there (--proxy-server=scheme://user:password@host).
+            raise RuntimeError(
+                hide_credentials(f"browser did not start: {type(exc).__name__}: {exc}")
+            ) from None
         try:
             yield ctx
         finally:
@@ -612,6 +648,33 @@ def run_canary(identity: str, root: str) -> int:
     return proc.returncode
 
 
+def wait_until_done(ctx) -> None:
+    """Block until the user presses Enter, or closes the last window if there is no terminal.
+
+    An agent's shell has no terminal: stdin is at EOF, so waiting for Enter alone would
+    close the browser before anyone could log in.
+    """
+    print(
+        "Browser open. Log in or work in the window, then press Enter here (or Ctrl-C) "
+        "to close it and save the profile.",
+        file=sys.stderr,
+    )
+    try:
+        input()
+        return
+    except KeyboardInterrupt:
+        return
+    except EOFError:
+        if sys.stdin.isatty():  # Ctrl-D
+            return
+    print("NOTE: no terminal attached — close the browser window when done.", file=sys.stderr)
+    # ponytail: where closing the last window ends the browser (Linux), the session-cookie NOTE
+    # after this has nothing left to read; poll ctx.cookies() here if that turns out to matter.
+    with contextlib.suppress(Exception, KeyboardInterrupt):
+        while ctx.pages:
+            ctx.pages[0].wait_for_event("close", timeout=0)
+
+
 def hold_open(identity: str, root: str, url: str | None, force: bool) -> int:
     with open_identity(identity, root, force=force) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -619,14 +682,8 @@ def hold_open(identity: str, root: str, url: str | None, force: bool) -> int:
             page.goto(url)
         print(f"STATUS identity: {identity}")
         print(f"STATUS pages: {len(ctx.pages)}")
-        print("RESULT: ok")
-        print(
-            "Browser open. Log in or work in the window, then press Enter (or Ctrl-C) "
-            "to close and save the profile.",
-            file=sys.stderr,
-        )
-        with contextlib.suppress(EOFError, KeyboardInterrupt):
-            input()
+        print("RESULT: ok", flush=True)
+        wait_until_done(ctx)
         # Last chance to see this: the close below deletes every session cookie.
         warn_session_only(ctx)
     return 0
@@ -714,7 +771,41 @@ def self_test() -> int:
     # A missing quota is a warning, never a failure.
     kwargs, notes = derive({**base, "identity": {"seed": 1, "storage_quota_mb": 0}})
     assert not any(a.startswith("--fingerprint-storage-quota") for a in kwargs["args"])
-    assert any("incognito" in n for n in notes)
+    assert any("storage_quota_mb" in n for n in notes)
+
+    # Nothing printed may carry the proxy login: not --print-args, not a launch failure.
+    hidden = printable(
+        {"proxy": {"server": "http://u:pw@h:1", "username": "u", "password": "s3cret"}, "args": []}
+    )
+    assert "s3cret" not in json.dumps(hidden) and "pw" not in json.dumps(hidden)
+    assert printable({"args": []}) == {"args": []}
+    line = "<launching> /x/Chromium --proxy-server=socks5://bob:s3%40cret@h:1080 about:blank"
+    assert hide_credentials(line) == (
+        "<launching> /x/Chromium --proxy-server=socks5://***@h:1080 about:blank"
+    )
+    assert hide_credentials("https://example.com/a@b") == "https://example.com/a@b"
+
+    # No terminal: stdin is at EOF, and the browser must stay open until the user closes it.
+    class FakePage:
+        def __init__(self, owner):
+            self.owner = owner
+
+        def wait_for_event(self, name, timeout):
+            assert name == "close" and timeout == 0
+            self.owner.pages.remove(self)
+
+    class FakeWindow:
+        def __init__(self):
+            self.pages = [FakePage(self), FakePage(self)]
+
+    window, stdin = FakeWindow(), sys.stdin
+    with open(os.devnull, encoding="utf-8") as nothing, contextlib.redirect_stderr(io.StringIO()):
+        sys.stdin = nothing
+        try:
+            wait_until_done(window)
+        finally:
+            sys.stdin = stdin
+    assert window.pages == [], "returned before the user closed the windows"
 
     # Session-cookie durability. A host with any persistent cookie is fine; one with only
     # session cookies is a login that will not survive the close.
@@ -823,6 +914,7 @@ def self_test() -> int:
     assert settings_from_args(fake_args(proxy=""))["proxy_server"] == "", "'' clears the proxy"
     for bad in (
         {"proxy": "h:1"},
+        {"proxy": "http://bob:pw@h:1"},
         {"timezone": "London"},
         {"locale": "English"},
         {"storage_quota_mb": -1},
@@ -906,7 +998,7 @@ def main() -> int:
                         "identity": args.identity,
                         "dir": idir,
                         "user_data_dir": os.path.join(idir, USER_DATA),
-                        "launch_persistent_context": kwargs,
+                        "launch_persistent_context": printable(kwargs),
                         "notes": notes,
                     },
                     indent=2,

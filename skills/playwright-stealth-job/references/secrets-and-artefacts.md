@@ -68,8 +68,9 @@ by hand; never into the agent.
 ## Why jobs should not log in
 
 The persistent profile already holds the session. `user-data/` carries cookies and saved
-logins across restarts — that is the entire premise of the identity design, and the canary
-proves it every run with the marker-cookie check.
+logins across restarts — that is the entire premise of the identity design. The canary shows
+that cookies survive a restart, not that a site still trusts you, which is why the job
+checks for itself.
 
 So the normal shape of a job is **assert logged in, then work**:
 

@@ -64,6 +64,3 @@ into `playwright-stealth` is the correct response:
 - The identity skill triggering on "set up cloakbrowser" or the setup skill triggering on
   "set up an identity".
 - `references/identity.md` and `references/profile.md` disagreeing about a key.
-
-The full panel transcript is in the maintainer's gitignored `.local/`; it is not committed
-because it contains no verifiable claim the skills do not already state.

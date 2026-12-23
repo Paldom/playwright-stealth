@@ -55,7 +55,9 @@ Two habits that beat any selector choice:
 
 Where a site genuinely A/B-tests two layouts, write both as an explicit alternation the
 author chose (`a.or_(b)`) and let the run log say which fired. That is not self-healing —
-it is a declared branch.
+it is a declared branch. Since wrapper 0.6.0 humanized actions run in strict mode: a
+locator that matches two elements raises instead of acting on the first, so scope the
+alternation (or add `.first`) where both layouts can be present at once.
 
 ## Assertions
 
@@ -80,10 +82,10 @@ kinds of check earn their place; a third does not.
 | Rule | Level | Why |
 | --- | --- | --- |
 | `wait_for_timeout` | error | Emits CDP protocol traffic that behavioural scoring reads. Use `h.pause()`. |
-| `query_selector` / `query_selector_all` | error | Returns an `ElementHandle`, which bypasses every humanize patch — the cursor teleports and keys fire without timing. |
+| `query_selector` / `query_selector_all` | error | Returns an `ElementHandle`: it goes stale on re-render and skips strict mode, so a wrong element is clicked silently. (Handles are humanized since wrapper 0.6.0; durability is the reason now.) |
 | `evaluate` containing `scrollTo`/`scrollBy`/`.click(`/`dispatchEvent` | error | Synthesised input is `isTrusted: false` — a binary bot tell the canary also checks. |
 | `evaluate` otherwise | warn | Fine for reading data out of a page, never for driving it. |
-| String literal typed into a password/OTP-ish target | error | That is a credential in git. Use `h.secret("NAME")`. |
+| String literal typed into a password/OTP-ish target, named by the locator or by the selector in `page.fill(selector, value)` | error | That is a credential in git. Use `h.secret("NAME")`. |
 | `time.sleep(<constant>)` | warn | Identical gaps every run are a cross-run signature. Use `h.pause()`. |
 | Missing `IDENTITY` / `LOGGED_IN_WHEN` / `run` | error | The runner's contract. |
 

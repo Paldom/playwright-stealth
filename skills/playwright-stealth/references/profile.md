@@ -1,7 +1,7 @@
 # Using an identity at launch
 
 How an identity is laid out on disk, how the launcher guards it, and how to drive one from
-code. Verified 2026-08-25 against `cloakbrowser` 0.5.8 wrapper source.
+code. Verified 2026-12-23 against the `cloakbrowser` 0.8.1 wrapper source.
 
 **What every `profile.toml` key means, the derivation rules that turn it into launch
 arguments, identity hygiene, and the proxy ladder are not here** — they belong to the
@@ -45,7 +45,8 @@ refuses if that process is alive — which catches a browser someone started out
 launcher. A dangling symlink from a crash is ignored.
 
 Never delete `Singleton*` while a browser might still be running. If you need two tasks
-at once, use two identities; that is the supported form of concurrency.
+at once, use two identities; that is the supported form of concurrency. The licence counts
+open browsers too: a free key allows one, so two at once need a paid key.
 
 ## Driving from code
 
@@ -55,8 +56,8 @@ Note that it does **not** run the canary — `launch.py` does that around it, so
 `canary.py --identity <name>` yourself before a code-driven session you intend to trust:
 
 ```python
-import os, sys
-sys.path.insert(0, os.path.join(os.environ["CLAUDE_SKILL_DIR"], "scripts"))
+import sys
+sys.path.insert(0, "<folder of the playwright-stealth skill>/scripts")   # the real path
 from launch import open_identity
 
 with open_identity("acme-portal") as ctx:      # root defaults to the cwd
@@ -74,11 +75,16 @@ Three call-shape rules that decide whether humanization actually applies:
   whole `Locator` class is patched (`click`, `fill`, `type`, `hover`, `check`, `press`,
   `press_sequentially`, `select_option`, `drag_to`, `clear`,
   `scroll_into_view_if_needed` — verified in the wrapper source), so the durable
-  role-based API is also the humanized one. **`page.query_selector()` returns an
-  `ElementHandle` that bypasses every humanize patch** — the cursor teleports and
-  keystrokes fire without timing.
+  role-based API is also the humanized one. Since wrapper 0.6.0 one engine humanizes
+  pages, frames, locators, element handles, mouse and keyboard, and an ambiguous locator
+  raises a strict-mode error instead of acting on the first match. Still prefer locators
+  over `page.query_selector()`: a handle goes stale on re-render and skips that check.
 - Use `time.sleep()`, not `page.wait_for_timeout()`. The Playwright call sends CDP
-  protocol traffic that behavioural scoring picks up.
+  protocol traffic that behavioural scoring picks up. Since wrapper 0.7.3 a
+  `time.sleep()` of 0.1 s or more, on the thread that opened the browser, waits inside
+  Playwright's event loop, so the page keeps running. The wrapper does it by replacing
+  `time.sleep` while a browser is open: `from time import sleep` before the launch still
+  gets the plain one, which freezes the page until the next Playwright call.
 - Scroll with `page.mouse.wheel(...)`. JS `scrollTo`/`scrollBy` emits a `scroll` event
   with `isTrusted: false` and no underlying `wheel` — a binary, checkable bot tell, and
   one the canary tests for.

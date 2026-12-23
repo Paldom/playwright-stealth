@@ -34,13 +34,13 @@ Products in this category, with their measurable properties rather than a rankin
 
 | Product | Coverage | Caps worth knowing |
 | --- | --- | --- |
-| Oxylabs "Static Residential" | 17 countries, SOCKS5/UDP | concurrency drops past 50 GB/IP shared, 100 GB/IP dedicated |
-| NodeMaven dedicated | flat per-IP, mid-tier | no bandwidth metering on dedicated IPs |
-| Decodo static residential | value tier | the most consistent organic sentiment on r/proxies |
+| Oxylabs ISP / dedicated ISP | more than 25 locations; HTTP(S), SOCKS5 | sessions per IP drop from 100 to 10 past 50 GB a month, on dedicated IPs past 100 GB |
+| NodeMaven ISP | dedicated only, one customer per IP | priced per IP for 30 or 90 days, traffic not metered |
+| Decodo ISP | dedicated or shared static IPs | the pay-per-GB and shared plans are a different product: take the dedicated one |
+| IPRoyal ISP | dedicated IPs, 24 hours to 90 days; HTTP(S), SOCKS5 | traffic not metered; buyers report IPs classed as hosting, so test one on the 24-hour plan first |
+| Webshare static residential | from 20 IPs | the free plan's 10 proxies are shared, and one checked on 2026-08-25 came from a hosting ASN |
 
-If budget is the binding constraint, Decodo (formerly Smartproxy) benchmarks close to the
-premium providers on success rate at a fraction of their per-GB price — confirm it offers
-a genuinely *static* product before binding one to an identity.
+Read from the providers' own pages on 2026-12-23, except the two checks named as such.
 
 Vendors enter and leave this market, and entry tiers get withdrawn without notice. Check
 the product still exists and still sells single static IPs before planning around it.
@@ -77,25 +77,34 @@ not as measurements.
   know the right values — they are deterministic and win over geoip.
 - **Do not leak the real IP over WebRTC.** `webrtc_ip = "auto"` resolves the proxy exit IP
   and rewrites ICE candidates. A leaked real IP defeats everything upstream of it.
-- **Passwords come from `STEALTH_PROXY_PASSWORD`.** Never in `profile.toml`, never on a
-  command line where `ps` can read it.
+- **Passwords come from `STEALTH_PROXY_PASSWORD`.** Never in `profile.toml`, never in a
+  command you type. One exposure remains that these skills cannot remove: the wrapper hands
+  a proxy login to Chromium inside `--proxy-server=`, so while the browser runs, anyone who
+  can list processes on that machine (`ps`) can read it. On a shared machine, use a proxy
+  login you would not mind replacing.
 - **Vet before buying:** confirm the ASN really belongs to an ISP, that latency is stable
   (under ~100 ms), and that the IP is not already on blocklists from a previous tenant.
 
 ## Preflight before binding a proxy to an identity
 
 ```bash
-python3 -m cloakbrowser info --proxy "http://user:pass@host:port"
+python3 "${CLAUDE_SKILL_DIR}/scripts/identity.py" --preflight --proxy "http://host:port" --proxy-user bob
 ```
 
 This resolves and prints the exit IP, timezone and locale a real launch would apply
-through that proxy — the same resolution `geoip=True` performs. Run it *before* editing
-`profile.toml`, and check that the geography it reports is the one you intended. If the
-timezone it returns is not what you want the browser to claim, set `timezone`/`locale`
-explicitly rather than hoping geoip guesses right.
+through that proxy — the same resolution `geoip=True` performs, with the password read from
+`STEALTH_PROXY_PASSWORD`. Run it *before* binding the proxy, and check that the geography it
+reports is the one you intended. If the timezone it returns is not what you want the
+browser to claim, set `--timezone`/`--locale` explicitly rather than hoping geoip guesses
+right.
 
-Then edit `profile.toml`, and re-run the canary: it compares the browser's timezone
-against the configured value and reports a mismatch.
+Upstream's own `python3 -m cloakbrowser info --proxy <url>` does the same lookup, but has
+no way to pass a login except inside the URL (checked in 0.8.1). It also answers when the
+proxy does not: it then looks up the address of the proxy *host* and prints that. Look for
+`Failed to discover exit IP through proxy` on stderr. `--preflight` treats it as a failure.
+
+Then bind it with `identity.py --init` and the same flags, and run the browsing skill's
+`canary.py --check-egress`: it compares the browser's timezone with the live exit IP.
 
 ## Provider due diligence
 

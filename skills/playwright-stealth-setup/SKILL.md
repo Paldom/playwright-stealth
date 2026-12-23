@@ -35,28 +35,35 @@ Run everything through the bundled script. It is the deterministic gate.
    python3 "${CLAUDE_SKILL_DIR}/scripts/setup_check.py"
    ```
    Read the `STATUS <component>: OK|MISSING|WARN|FAIL|SKIP` lines and the final
-   `RESULT:`. `python`, `cloakbrowser_pkg`, `binary` and `launch` are **required**;
-   `geoip_extra` is advisory and never fails the run. `--json` gives machine-readable
-   output. `--quick` gives a fast, fully offline component list but **can never return
-   `RESULT: ok`** — it skips the launch test, and an unexecuted binary is not a verified
-   install. Use the plain form for the gate.
+   `RESULT:`. `python`, `cloakbrowser_pkg`, `license`, `binary` and `launch` are
+   **required**; `geoip_extra` is advisory and never fails the run. `--json` prints only
+   JSON on stdout. `--quick` gives a fast component list (it still checks the licence) but
+   **can never return `RESULT: ok`** — it skips the launch test, and an unexecuted binary
+   is not a verified install. Use the plain form for the gate.
 
-2. **Install what is missing.** Only if step 1 reported `RESULT: fail`:
+2. **Licence key — required, and the user's step.** Since wrapper 0.7.0 nothing
+   downloads or launches without a key; `STATUS license: MISSING` means stop here, and
+   `FAIL` means the key is expired or could not be checked. A free
+   key takes one e-mail and gets the latest Stable build with one concurrent session.
+   The command needs an interactive terminal (it e-mails a confirmation link), so hand
+   it to the user rather than running it yourself:
+   ```bash
+   python3 -m cloakbrowser login          # free key by e-mail, or paste a paid key
+   ```
+   Or they export `CLOAKBROWSER_LICENSE_KEY` in the shell. **Never** write the key into
+   a file in the repository, and never pass it as a visible command-line argument.
+   Re-run step 1 afterwards — `STATUS license` should read `OK`.
+
+3. **Install what is missing.** Only once the licence is `OK` and step 1 still says
+   `RESULT: fail`:
    ```bash
    python3 "${CLAUDE_SKILL_DIR}/scripts/setup_check.py" --install
    ```
    This runs `pip install -U 'cloakbrowser[geoip]'`, then `python -m cloakbrowser
    install` (~200 MB on first run), then clears the macOS Gatekeeper quarantine, then
-   re-probes. It skips anything already `OK`.
-
-3. **Add a licence key if the user wants a newer binary** (optional — the toolchain
-   works without one):
-   ```bash
-   python3 -m cloakbrowser login          # GitHub sign-in for a free key, or paste a paid key
-   ```
-   Or export `CLOAKBROWSER_LICENSE_KEY` in the shell. **Never** write the key into a
-   file in the repository, and never pass it as a visible command-line argument.
-   Re-run step 1 afterwards — the binary version and `license.tier` should change.
+   re-probes. It skips anything already `OK`, and refuses to download without a valid
+   licence. If pip is refused because the Python belongs to Homebrew or the system, make
+   a virtual environment and run the scripts of all four skills with its `python`.
 
 4. **Verify and report.** Re-run step 1 and require `RESULT: ok`. Report to the user:
    the wrapper version, the **Chromium version that will actually launch**, and the
@@ -69,8 +76,8 @@ edit the script to get past the gate, and never report success from a `RESULT: f
 
 ## What "done" looks like
 
-- `setup_check.py` prints `STATUS binary: OK chromium <version> (licence tier: <tier>)`,
-  `STATUS launch: OK`, and `RESULT: ok` (exit 0).
+- `setup_check.py` prints `STATUS license: OK tier <tier>`, `STATUS binary: OK chromium
+  <version> (licence tier: <tier>)`, `STATUS launch: OK`, and `RESULT: ok` (exit 0).
 - You reported the resolved Chromium version and licence tier, and named the trust
   boundary below in one or two sentences.
 - No browser session was started and no `.stealth/` identity was created.
@@ -81,28 +88,33 @@ edit the script to get past the gate, and never report success from a `RESULT: f
   be `false` on a successful exit. The script reads the JSON, not the exit code — so
   should you if you ever probe by hand.
 - **The binary is licence-gated, the wrapper is not.** MIT covers the Python wrapper
-  only. Without a key you get the pinned public build for your platform, which on macOS
-  trails current Chrome by several major versions. `cloakbrowser login` (free, GitHub
-  sign-in) moves you to the latest Stable build.
+  only. From wrapper 0.7.0 on, without a key `license.tier` reads `none`, nothing
+  downloads, and a launch from a non-interactive shell raises `CloakBrowserLicenseError`
+  with a signup link. A free key (one e-mail) gets the latest Stable build with one
+  concurrent session; a paid key adds sessions.
+- **Do not go back to a keyless wrapper.** Wrappers before 0.7 still run without a key, on
+  an old Chromium that gets no more updates, with the sandbox off. The gate prints
+  `STATUS cloakbrowser_pkg: WARN` for one: tell the user and offer the upgrade.
 - **The Chromium sandbox is disabled.** `--no-sandbox` is part of the wrapper's default
   stealth args and cannot be removed without `stealth_args=False`, which would turn off
-  every fingerprint patch. Combined with an old free-tier binary, a renderer exploit
-  lands on the host. Say this to the user; do not bury it.
-- **macOS quarantines the binary.** It is ad-hoc signed, so the first launch fails with
-  "app is damaged". `--fix-quarantine` clears it with `xattr -cr` scoped to
-  `~/.cloakbrowser/`, and only after `cloakbrowser install` has already verified the
-  download against a pinned Ed25519 signature — the Gatekeeper flag is cleared on a file
-  whose publisher is authenticated, not on an arbitrary download. This is also the usual
-  cause of a `launch: FAIL` on a fresh Mac.
+  every fingerprint patch. A renderer exploit therefore lands on the host, so keep the
+  binary current and never point it at a profile you cannot afford to lose. Say this to
+  the user; do not bury it.
+- **"App is damaged" on macOS is the quarantine flag.** The binary is ad-hoc signed. The
+  wrapper clears the flag when it installs, after checking the download against a pinned
+  Ed25519 signature. If a launch still fails this way, `--fix-quarantine` clears it with
+  `xattr -cr`, scoped to the wrapper's cache folder — a file whose publisher was
+  authenticated, not an arbitrary download.
 - **You do not need `playwright install chromium`.** CloakBrowser downloads its own
   binary. On Linux you may still need `playwright install-deps chromium`.
 - **Python ≥ 3.11 is required** because the identity format is read with stdlib
   `tomllib`. Fix the interpreter; do not add a TOML backport.
 - **Vendor benchmark claims are marketing.** "Passes every bot detection test" and
   "0.9 reCAPTCHA v3" are unreproduced. Report what the diagnostic says, nothing more.
-- **Binaries drift.** After any wrapper or binary upgrade, the `playwright-stealth`
-  canary will report fingerprint drift against its baseline — that is correct behaviour
-  and needs a reviewed re-baseline, not a suppressed check.
+- **Binaries drift, also by themselves.** An unpinned launch downloads a newer build when
+  there is one, and a free key cannot pin. After any upgrade the `playwright-stealth`
+  canary reports fingerprint drift against its baseline — that is correct behaviour and
+  needs a reviewed re-baseline, not a suppressed check.
 
 ## References
 

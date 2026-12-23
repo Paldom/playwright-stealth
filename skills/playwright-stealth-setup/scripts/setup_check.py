@@ -11,9 +11,15 @@ when nothing is installed, so this script reads the JSON, never the exit code.
 Components
   REQUIRED  python >= 3.11          (the profile format is read with stdlib tomllib)
   REQUIRED  cloakbrowser pip package
+  REQUIRED  a licence key           (since wrapper 0.7.0 nothing downloads or launches
+                                     without one; a free key takes one e-mail)
   REQUIRED  the patched Chromium binary (~200 MB, auto-downloaded)
   REQUIRED  a passing launch test    (proves the binary actually executes)
   OPTIONAL  the [geoip] extra        (only needed to derive timezone/locale from a proxy)
+
+The licence key is the one component this script cannot install: `cloakbrowser login`
+needs an interactive terminal (it e-mails a confirmation link), so the agent hands that
+command to the user instead of running it.
 
 Exit codes: 0 = all REQUIRED present, 1 = a required component missing, 2 = usage error.
 
@@ -28,15 +34,19 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import glob
+import io
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 
 PY = sys.executable
 MIN_PYTHON = (3, 11)
+KEYED_WRAPPER = (0, 7)  # the first wrapper that needs a licence key, and gets current builds
 # `info` runs a real launch test; the first `install` pulls ~200 MB.
 INFO_TIMEOUT = 300
 INSTALL_TIMEOUT = 1800
@@ -58,7 +68,7 @@ def last_line(text: str, fallback: str) -> str:
 
 
 def cloakbrowser_info(quick: bool) -> tuple[dict | None, str]:
-    """Return (diagnostics, error). `quick` skips the launch test and all network."""
+    """Return (diagnostics, error). `quick` skips the launch test, not the licence check."""
     cmd = [PY, "-m", "cloakbrowser", "info", "--json"] + (["--quick"] if quick else [])
     r = run(cmd, INFO_TIMEOUT)
     if r.returncode != 0:
@@ -73,11 +83,13 @@ def clear_quarantine() -> tuple[bool, str]:
     """Clear the macOS Gatekeeper quarantine flag on the downloaded app bundle.
 
     The binary is ad-hoc signed, so macOS quarantines it and the first launch fails
-    with "app is damaged". Scoped to the user's own ~/.cloakbrowser cache.
+    with "app is damaged". The wrapper clears the flag when it installs; this is for a
+    bundle that still carries it. Scoped to the wrapper's own cache folder.
     """
     if platform.system() != "Darwin":
         return False, "not macOS — nothing to do"
-    pattern = os.path.expanduser("~/.cloakbrowser/chromium-*/Chromium.app")
+    cache = os.environ.get("CLOAKBROWSER_CACHE_DIR") or os.path.expanduser("~/.cloakbrowser")
+    pattern = os.path.join(glob.escape(cache), "chromium-*", "Chromium.app")
     bundles = glob.glob(pattern)
     if not bundles:
         return False, f"no app bundle found at {pattern}"
@@ -115,7 +127,14 @@ def evaluate(
         )
         ok = False
 
-    if pkg_version:
+    if pkg_version and tuple(map(int, re.findall(r"\d+", pkg_version)[:2])) < KEYED_WRAPPER:
+        add(
+            "cloakbrowser_pkg",
+            "WARN",
+            f"{pkg_version} — wrappers before 0.7 run an old Chromium that gets no more updates, "
+            "with its sandbox off. Upgrade: pip install -U 'cloakbrowser[geoip]' (needs a key)",
+        )
+    elif pkg_version:
         add("cloakbrowser_pkg", "OK", pkg_version)
     else:
         add(
@@ -126,19 +145,43 @@ def evaluate(
         ok = False
 
     if diag is None:
+        add("license", "SKIP", info_error or "cloakbrowser info unavailable")
         add("binary", "SKIP", info_error or "cloakbrowser info unavailable")
         add("launch", "SKIP", "binary not probed")
         add("geoip_extra", "SKIP", "cloakbrowser info unavailable", required=False)
         return rows, False
 
     binary = diag.get("binary") or {}
-    lic = (diag.get("license") or {}).get("tier", "unknown")
+    lic = (diag.get("license") or {}).get("tier") or "unknown"
+    # Wrapper >= 0.7.0 reports `none` without a key and refuses to download or launch.
+    no_key = lic == "none"
+    if no_key:
+        add(
+            "license",
+            "MISSING",
+            "no licence key — since wrapper 0.7.0 nothing downloads or launches without "
+            "one. In an interactive terminal: python3 -m cloakbrowser login (free key by "
+            "e-mail, one concurrent session), or export CLOAKBROWSER_LICENSE_KEY. Never "
+            "write the key into a file in the repository.",
+        )
+        ok = False
+    elif lic in ("invalid", "unknown"):
+        # The launch test below only asks a cached binary for its version, so it passes even
+        # when every real launch would be refused.
+        reason = (diag.get("license") or {}).get("error") or "the key is invalid or expired"
+        add("license", "FAIL", f"tier {lic}: {reason} — launches are refused until this is fixed")
+        ok = False
+    else:
+        add("license", "OK", f"tier {lic}")
     version = binary.get("version") or "?"
     if binary.get("error"):
         add("binary", "FAIL", str(binary["error"]))
         ok = False
     elif binary.get("installed"):
         add("binary", "OK", f"chromium {version} (licence tier: {lic}) at {binary.get('path')}")
+    elif no_key:
+        add("binary", "MISSING", "cannot be downloaded until a licence key is present")
+        ok = False
     else:
         add(
             "binary",
@@ -194,19 +237,38 @@ def probe(quick: bool) -> tuple[list[dict], bool, dict | None]:
     return rows, ok, diag
 
 
+def pip_failure(stderr: str) -> str:
+    """The line of pip's error output that tells the user what to do."""
+    if "externally-managed-environment" in stderr:
+        return (
+            "this Python belongs to Homebrew or the operating system, which refuses pip. Make a "
+            "virtual environment (python3 -m venv .venv) and run every script of these skills "
+            "with its python"
+        )
+    return last_line(stderr, "pip install failed")
+
+
 def install_missing(rows: list[dict]) -> None:
     """Install only what the probe reported as absent. Prints its own STATUS lines."""
     states = {r["component"]: r["state"] for r in rows}
 
-    if states.get("cloakbrowser_pkg") in ("MISSING", "FAIL"):
-        emit("cloakbrowser_pkg", "INSTALLING")
+    missing = states.get("cloakbrowser_pkg") in ("MISSING", "FAIL")
+    if missing or states.get("geoip_extra") == "WARN":
+        component = "cloakbrowser_pkg" if missing else "geoip_extra"
+        emit(component, "INSTALLING")
         r = run([PY, "-m", "pip", "install", "-U", "cloakbrowser[geoip]"], INSTALL_TIMEOUT)
         if r.returncode != 0:
-            emit("cloakbrowser_pkg", "FAIL", last_line(r.stderr, "pip install failed"))
-            return
-    elif states.get("geoip_extra") == "WARN":
-        emit("geoip_extra", "INSTALLING")
-        run([PY, "-m", "pip", "install", "-U", "cloakbrowser[geoip]"], INSTALL_TIMEOUT)
+            emit(component, "FAIL", pip_failure(r.stderr))
+            if missing:
+                return
+        elif missing:
+            # Nothing could be probed before. Look again, or the licence is still unknown and
+            # the download below would start a key signup nobody asked for.
+            states = {r["component"]: r["state"] for r in probe(quick=True)[0]}
+
+    if states.get("license") in ("MISSING", "FAIL"):
+        emit("binary", "SKIP", "no valid licence key — see STATUS license, then re-run")
+        return
 
     if states.get("binary") in ("MISSING", "FAIL", "SKIP") or states.get("launch") != "OK":
         emit("binary", "DOWNLOADING", "~200 MB on first run")
@@ -230,14 +292,57 @@ def self_test() -> int:
         "license": {"tier": "pro"},
         "modules": {"geoip2": True},
     }
-    rows, ok = evaluate((3, 12), "0.5.8", good, "")
+    rows, ok = evaluate((3, 12), "0.8.0", good, "")
     assert ok, rows
     assert all(r["state"] == "OK" for r in rows), rows
+
+    # No key: wrapper >= 0.7.0 reports tier `none`, an empty binary, and refuses to
+    # download. The gate names the licence as the missing piece, not the binary.
+    keyless = {
+        "binary": {"installed": False, "version": None, "path": None},
+        "launch": {"tested": False, "reason": "skipped (--quick)"},
+        "license": {"tier": "none"},
+        "modules": {"geoip2": True},
+    }
+    rows, ok = evaluate((3, 12), "0.8.0", keyless, "")
+    assert not ok
+    states = {r["component"]: r for r in rows}
+    assert states["license"]["state"] == "MISSING" and "login" in states["license"]["detail"]
+    assert states["binary"]["state"] == "MISSING" and "licence key" in states["binary"]["detail"]
+
+    # An expired key or an unreachable licence server refuses every launch, although a cached
+    # binary still answers the launch test.
+    for bad in ({"tier": "invalid", "valid": False}, {"tier": "unknown", "error": "offline"}):
+        rows, ok = evaluate((3, 12), "0.8.1", dict(good, license=bad), "")
+        assert not ok, bad
+        assert {r["component"]: r["state"] for r in rows}["license"] == "FAIL"
+
+    # A wrapper from before licence keys still works, on a browser that is no longer updated.
+    rows, ok = evaluate((3, 12), "0.6.5", dict(good, license={"tier": "free"}), "")
+    assert ok and rows[1]["state"] == "WARN" and "Upgrade" in rows[1]["detail"]
+
+    assert "venv" in pip_failure("error: externally-managed-environment\n\nhint: See PEP 668")
+    assert pip_failure("ERROR: no matching distribution\n").startswith("ERROR")
+
+    # A fresh machine: the licence is unknown until the package is there, so --install probes
+    # again after pip and downloads nothing without a key.
+    called: list[list[str]] = []
+    saved = {k: globals()[k] for k in ("run", "probe")}
+    globals().update(
+        run=lambda cmd, timeout: called.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+        probe=lambda quick: (evaluate((3, 12), "0.8.1", keyless, "")[0], False, keyless),
+    )
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            install_missing(evaluate((3, 12), None, None, "cloakbrowser not installed")[0])
+    finally:
+        globals().update(saved)
+    assert [cmd[2] for cmd in called] == ["pip"], called
 
     # --quick skips the launch test, and a skipped test is never a pass: a binary that
     # has not been executed is not a verified install.
     quick = dict(good, launch={"tested": False, "reason": "skipped (--quick)"})
-    rows, ok = evaluate((3, 12), "0.5.8", quick, "")
+    rows, ok = evaluate((3, 12), "0.8.0", quick, "")
     assert not ok
     launch_row = next(r for r in rows if r["component"] == "launch")
     assert launch_row["state"] == "SKIP" and "not a pass" in launch_row["detail"]
@@ -249,28 +354,28 @@ def self_test() -> int:
         "license": {"tier": "free"},
         "modules": {"geoip2": False},
     }
-    rows, ok = evaluate((3, 12), "0.5.8", empty, "")
+    rows, ok = evaluate((3, 12), "0.8.0", empty, "")
     assert not ok
     assert {r["component"]: r["state"] for r in rows}["binary"] == "MISSING"
 
     # A missing geoip extra is advisory and must never fail the run on its own.
-    rows, ok = evaluate((3, 12), "0.5.8", dict(good, modules={"geoip2": False}), "")
+    rows, ok = evaluate((3, 12), "0.8.0", dict(good, modules={"geoip2": False}), "")
     assert ok
     assert any(r["component"] == "geoip_extra" and r["state"] == "WARN" for r in rows)
 
     # Too-old Python fails even when everything else is perfect.
-    _, ok = evaluate((3, 10), "0.5.8", good, "")
+    _, ok = evaluate((3, 10), "0.8.0", good, "")
     assert not ok
 
     # A failing launch test fails the run even though the binary is on disk.
     broken = dict(good, launch={"tested": True, "ok": False, "error": "dyld: symbol not found"})
-    rows, ok = evaluate((3, 12), "0.5.8", broken, "")
+    rows, ok = evaluate((3, 12), "0.8.0", broken, "")
     assert not ok
     assert any(r["component"] == "launch" and r["state"] == "FAIL" for r in rows)
 
     # No package at all: nothing crashes, everything required is unmet.
     rows, ok = evaluate((3, 12), None, None, "cloakbrowser not installed")
-    assert not ok and len(rows) == 5
+    assert not ok and len(rows) == 6
 
     assert last_line("\n  \n", "fallback") == "fallback"
     assert last_line("a\nb\n", "fallback") == "b"
@@ -287,7 +392,7 @@ def main() -> int:
     ap.add_argument(
         "--quick",
         action="store_true",
-        help="skip the launch test (fast + offline, but can never RESULT: ok)",
+        help="skip the launch test (fast, still checks the licence; can never RESULT: ok)",
     )
     ap.add_argument(
         "--fix-quarantine",
@@ -301,18 +406,22 @@ def main() -> int:
     if args.self_test:
         return self_test()
 
+    # Under --json stdout is the document and nothing else; `ok` is in it.
+    log = contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout)
     if args.fix_quarantine:
         done, detail = clear_quarantine()
-        emit("quarantine", "OK" if done else "FAIL", detail)
+        with log:
+            emit("quarantine", "OK" if done else "FAIL", detail)
         if not done:
             print("RESULT: fail")
             return 1
 
     rows, ok, diag = probe(quick=args.quick)
     if args.install and not ok:
-        for row in rows:
-            emit(row["component"], row["state"], row["detail"])
-        install_missing(rows)
+        with log:
+            for row in rows:
+                emit(row["component"], row["state"], row["detail"])
+            install_missing(rows)
         rows, ok, diag = probe(quick=args.quick)
 
     if args.json:
@@ -320,7 +429,8 @@ def main() -> int:
     else:
         for row in rows:
             emit(row["component"], row["state"], row["detail"])
-    print(f"RESULT: {'ok' if ok else 'fail'}")
+    with log:
+        print(f"RESULT: {'ok' if ok else 'fail'}")
     return 0 if ok else 1
 
 
